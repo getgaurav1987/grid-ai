@@ -38,20 +38,30 @@ async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
   return res.json();
 }
 
+export type ScanResult = {
+  name: string; title: string; company: string; email: string;
+  phones: string[]; address: string; website: string; linkedin: string;
+  detected_language: string;
+};
+
 export const api = {
+  base: API,
   createUser: (body: { name: string; email?: string; company?: string; role?: string }) =>
     req<UserProfile>('/user', { method: 'POST', body: JSON.stringify(body) }),
   scanCard: (image_base64: string) =>
-    req<{
-      name: string; title: string; company: string; email: string;
-      phones: string[]; address: string; website: string; linkedin: string;
-    }>('/scan/business-card', { method: 'POST', body: JSON.stringify({ image_base64 }) }),
+    req<ScanResult>('/scan/business-card', { method: 'POST', body: JSON.stringify({ image_base64 }) }),
   createContact: (body: any) => req<any>('/contacts', { method: 'POST', body: JSON.stringify(body) }),
   listContacts: (q?: string) => req<any[]>(`/contacts${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   getContact: (id: string) => req<any>(`/contacts/${id}`),
   updateContact: (id: string, body: any) =>
     req<any>(`/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteContact: (id: string) => req<any>(`/contacts/${id}`, { method: 'DELETE' }),
+  addAttachment: (id: string, body: { kind: 'document' | 'selfie'; label?: string; image_b64: string }) =>
+    req<any>(`/contacts/${id}/attachments`, { method: 'POST', body: JSON.stringify(body) }),
+  removeAttachment: (cid: string, aid: string) =>
+    req<any>(`/contacts/${cid}/attachments/${aid}`, { method: 'DELETE' }),
+  translate: (contact_id: string, target_lang: string) =>
+    req<any>('/translate', { method: 'POST', body: JSON.stringify({ contact_id, target_lang }) }),
   createFollowup: (contact_id: string, due_in_days: number, channel = 'whatsapp') =>
     req<any>('/followups', { method: 'POST', body: JSON.stringify({ contact_id, due_in_days, channel }) }),
   listFollowups: (status?: string) =>
@@ -72,4 +82,17 @@ export const api = {
     contacts: number; pending_followups: number;
     completed_followups: number; campaigns: number;
   }>('/stats'),
+
+  // Multipart upload for audio transcription
+  transcribeAudio: async (uri: string, mime = 'audio/m4a') => {
+    const form = new FormData();
+    // @ts-ignore RN FormData file shape
+    form.append('file', { uri, name: `note.${mime.split('/')[1] || 'm4a'}`, type: mime });
+    const res = await fetch(`${API}/transcribe`, { method: 'POST', body: form as any });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text().catch(() => '')}`);
+    return res.json() as Promise<{ text: string }>;
+  },
+
+  contactsCsvUrl: () => `${API}/contacts/export.csv`,
+  contactVcardUrl: (id: string) => `${API}/contacts/${id}/vcard`,
 };

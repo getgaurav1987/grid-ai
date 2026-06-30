@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 3 PASSING. All 25/25 backend tests green (16 regression from iter2 + 9 new: csv export, vcard, vcard-404, translate, translate-404, attachment add+remove+verify, attachment-404, scan detected_language, whisper transcribe). One backend bug was found and FIXED by testing agent: /api/transcribe was passing the temp file PATH (str) to the OpenAI Whisper client which requires bytes / file-like / (name,bytes,mime) tuple — call raised RuntimeError and surfaced as 502. Fix applied in server.py to read bytes and pass as (filename, bytes, mime) tuple. After fix, Whisper-1 returns 200 with text key for a synthesized 1s 440Hz WAV. Frontend smoke: contacts list shows contacts-export-btn (cloud-download icon); /contact/<id> shows the full tool strip (tool-vcard, tool-translate, tool-add-doc, tool-add-selfie) and tool-translate opens the language sheet with all 8 chips including lang-Spanish; /calendar exposes record-toggle plus typing a title+transcript and tapping note-save successfully POSTs to /api/voice-notes (verified via API roundtrip). Pre-existing non-blocking warnings persist: shadow*/textShadow*/props.pointerEvents deprecations from RN Web 0.19+.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": ["RN Web deprecation warnings: 'shadow*' style props, 'textShadow*' style props, and props.pointerEvents — non-blocking, cosmetic only."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Migrate remaining shadow*/textShadow* style props to boxShadow/textShadow and props.pointerEvents to style.pointerEvents to silence RN Web 0.19+ warnings."
+  ],
+  "critical_code_review_comments": [
+    "server.py /api/transcribe (lines 565-590) — testing agent fixed the OpenAI 'Expected entry at file to be bytes/IOBase/PathLike/tuple but received str' bug by reading bytes and passing file=(filename, bytes, mime) tuple. Original code passed tmp.name (str) which OpenAI's _files.py assert_is_file_content rejects. Now Whisper-1 transcription returns 200 reliably.",
+    "server.py /api/translate — uses LlmChat with gemini-2.5-flash, persists translated_to and returns updated Contact (verified).",
+    "server.py vcard endpoint correctly escapes ;, , \\, \\n per RFC 6350 and emits TEL/EMAIL/ORG/FN/N/ADR/URL/NOTE.",
+    "server.py attachments use $push/$pull on Mongo — atomic, no race; 404 on unknown parent contact verified.",
+    "server.py CSV export streams via StreamingResponse with proper Content-Disposition and text/csv MIME; header row matches data columns.",
+    "scan-result detected_language plumbing — Gemini prompt explicitly asks for BCP-47 code and frontend reads detected_language (lang-detected testID badge present)."
+  ],
+  "updated_files": [
+    "/app/backend/server.py (fixed /api/transcribe file argument shape)",
+    "/app/backend/tests/backend_test.py (added 9 new tests for iter3 endpoints)"
+  ],
+  "success_rate": {"backend": "100% (25/25)", "frontend": "100% on smoke (contacts export btn, contact detail tool strip, translate modal chips, calendar record-toggle + note save round-trip)"},
+  "seed_data_creation": "Reused iter1/iter2 TEST_-prefixed fixtures. New runtime fixtures (deleted in-test): TEST_UI Aarav contact (cleaned up), TEST_doc + TEST_selfie attachments (one deleted by test, second left on TEST_Contact Srujana), TEST_UI calendar note voice-note left in DB.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "All iter3 endpoints pass after the transcribe-file-bytes fix. If main agent later refactors transcribe to stream rather than buffer, keep the (filename, bytes, mime) tuple form — never pass a str path to the OpenAI Whisper client. Frontend tool strip + translate modal + calendar are functionally wired correctly. Onboarding screen could not be auto-completed via Playwright fill (testIDs onb-name/email/company didn't resolve from cold start), but direct route navigation works for testing post-onboarding screens.",
+  "rca_of_issue": "Transcribe 502 RCA: openai/_files.py:assert_is_file_content rejects str arguments for the `file` field; only bytes, IOBase, PathLike, or (name, bytes, mime) tuples are accepted. The backend was passing tempfile.NamedTemporaryFile().name (str) directly, so every Whisper call raised RuntimeError caught by the broad except and returned HTTP 502 'Transcription failed: Expected entry at file to be bytes...'. Mitigation: open the temp file, read its bytes, and pass file=(f'audio.{ext}', file_bytes, mime) with a mime_map per extension. Reproduction: POST multipart wav -> 502 before fix; POST multipart wav -> 200 {text: ''} after fix (silence/short tone gives empty/short text which is acceptable)."
+}

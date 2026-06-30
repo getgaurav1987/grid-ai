@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View, Text, ScrollView, Pressable, StyleSheet, TextInput, Alert, ActivityIndicator } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAudioRecorder, RecordingPresets, useAudioRecorderState, AudioModule } from 'expo-audio';
 import { api } from '@/src/api';
 import { colors, spacing, radius, typography } from '@/src/theme';
 
@@ -18,20 +19,71 @@ export default function Calendar() {
   const [title, setTitle] = useState('');
   const [transcript, setTranscript] = useState('');
   const [busy, setBusy] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(recorder);
 
   const load = useCallback(async () => {
     try { setNotes(await api.listVoiceNotes()); } catch {}
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  useEffect(() => {
+    (async () => {
+      try {
+        const status = await AudioModule.requestRecordingPermissionsAsync();
+        if (!status.granted) {
+          // Don't block — user can still type
+        }
+      } catch {}
+    })();
+  }, []);
+
+  const startRec = async () => {
+    try {
+      const perm = await AudioModule.requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Microphone access', 'Please enable microphone in Settings to record voice notes.');
+        return;
+      }
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+    } catch (e: any) {
+      Alert.alert('Recording error', e?.message || 'Could not start');
+    }
+  };
+
+  const stopRec = async () => {
+    try {
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (!uri) return;
+      setTranscribing(true);
+      const r = await api.transcribeAudio(uri, 'audio/m4a');
+      setTranscript((prev) => (prev ? prev + ' ' + r.text : r.text));
+      if (!title.trim()) {
+        // first line as title
+        setTitle((r.text || '').split('.')[0].slice(0, 60) || 'Voice note');
+      }
+    } catch (e: any) {
+      Alert.alert('Transcription failed', e?.message || 'Try again');
+    } finally { setTranscribing(false); }
+  };
+
   const add = async () => {
     if (!title.trim() || !transcript.trim()) { Alert.alert('Add title and note text'); return; }
     setBusy(true);
     try {
-      await api.createVoiceNote({ title, transcript, duration_sec: Math.max(10, transcript.length / 5) });
+      await api.createVoiceNote({
+        title, transcript,
+        duration_sec: Math.max(10, Math.round(transcript.length / 5)),
+      });
       setTitle(''); setTranscript(''); load();
     } catch (e: any) { Alert.alert('Error', e?.message); } finally { setBusy(false); }
   };
+
+  const isRecording = recorderState.isRecording;
 
   return (
     <ScrollView
@@ -61,12 +113,28 @@ export default function Calendar() {
       </ScrollView>
 
       <View style={styles.recorderCard}>
-        <View style={styles.recordingPulse}><Ionicons name="mic" size={28} color="#fff" /></View>
-        <Text style={styles.recorderTitle}>Add a voice note</Text>
-        <Text style={styles.recorderSub}>{`Drop quick context after a meeting — we'll pin it to your contact.`}</Text>
+        <Pressable
+          testID="record-toggle"
+          onPress={isRecording ? stopRec : startRec}
+          style={[styles.recordingPulse, isRecording && styles.recordingPulseActive]}
+        >
+          <Ionicons name={isRecording ? 'stop' : 'mic'} size={28} color="#fff" />
+        </Pressable>
+        {isRecording ? (
+          <Text style={styles.recorderTitle}>Recording… tap to stop</Text>
+        ) : transcribing ? (
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <ActivityIndicator color={colors.brandPrimary} />
+            <Text style={styles.recorderTitle}>Transcribing with Whisper…</Text>
+          </View>
+        ) : (
+          <Text style={styles.recorderTitle}>Tap to record</Text>
+        )}
+        <Text style={styles.recorderSub}>{`Voice notes are transcribed by AI and saved with your meeting context.`}</Text>
+
         <TextInput testID="note-title" value={title} onChangeText={setTitle} placeholder="Note title (e.g. Met Aarav at lunch)" placeholderTextColor={colors.onSurfaceTertiary} style={styles.input} />
-        <TextInput testID="note-text" value={transcript} onChangeText={setTranscript} placeholder="Talked about Series A round, intro to John next week…" placeholderTextColor={colors.onSurfaceTertiary} multiline style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]} />
-        <Pressable testID="note-save" onPress={add} disabled={busy} style={({ pressed }) => [styles.saveBtn, pressed && { opacity: 0.85 }]}>
+        <TextInput testID="note-text" value={transcript} onChangeText={setTranscript} placeholder="Recorded transcript will appear here. You can also type." placeholderTextColor={colors.onSurfaceTertiary} multiline style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]} />
+        <Pressable testID="note-save" onPress={add} disabled={busy || transcribing} style={({ pressed }) => [styles.saveBtn, pressed && { opacity: 0.85 }, (busy || transcribing) && { opacity: 0.6 }]}>
           {busy ? <ActivityIndicator color="#fff" /> : (
             <>
               <Ionicons name="checkmark" size={18} color="#fff" />
@@ -86,7 +154,7 @@ export default function Calendar() {
               <View style={styles.noteIcon}><Ionicons name="document-text" size={18} color={colors.brandPrimary} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.noteTitle}>{n.title}</Text>
-                <Text style={styles.noteText} numberOfLines={2}>{n.transcript}</Text>
+                <Text style={styles.noteText} numberOfLines={3}>{n.transcript}</Text>
                 <Text style={styles.noteMeta}>{new Date(n.created_at).toLocaleDateString()} · {Math.round(n.duration_sec)}s</Text>
               </View>
             </View>
@@ -107,7 +175,8 @@ const styles = StyleSheet.create({
   dayDow: { fontSize: 11, color: colors.onSurfaceSecondary, fontWeight: '600' },
   dayNum: { fontSize: 18, fontWeight: '700', color: colors.onSurface, marginTop: 2 },
   recorderCard: { backgroundColor: colors.brandTertiary, marginHorizontal: spacing.xl, marginTop: spacing.lg, padding: spacing.xl, borderRadius: radius.lg, alignItems: 'center', gap: spacing.sm },
-  recordingPulse: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.brandPrimary, alignItems: 'center', justifyContent: 'center' },
+  recordingPulse: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.brandPrimary, alignItems: 'center', justifyContent: 'center' },
+  recordingPulseActive: { backgroundColor: colors.error },
   recorderTitle: { ...typography.h3, color: colors.onBrandTertiary, marginTop: spacing.sm },
   recorderSub: { fontSize: 13, color: colors.onBrandTertiary, textAlign: 'center' },
   input: { width: '100%', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingHorizontal: spacing.md, paddingVertical: spacing.md, borderRadius: radius.md, fontSize: 14, color: colors.onSurface, marginTop: spacing.sm },

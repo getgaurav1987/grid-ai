@@ -35,9 +35,27 @@ export default function Contacts() {
     <View style={{ flex: 1, backgroundColor: colors.surface, paddingTop: insets.top }} testID="contacts-screen">
       <View style={styles.header}>
         <Text style={styles.title}>Contacts</Text>
-        <Pressable testID="contacts-add-btn" style={styles.headerBtn} onPress={() => router.push('/(tabs)/scan')}>
-          <Ionicons name="add" size={22} color={colors.brandPrimary} />
-        </Pressable>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable testID="contacts-export-btn" style={styles.headerBtn} onPress={async () => {
+            try {
+              const Sharing = await import('expo-sharing');
+              const FileSystem = await import('expo-file-system/legacy');
+              const url = api.contactsCsvUrl();
+              const res = await fetch(url);
+              const body = await res.text();
+              const path = FileSystem.cacheDirectory + 'grid_contacts.csv';
+              await FileSystem.writeAsStringAsync(path, body);
+              if (await Sharing.isAvailableAsync()) {
+                await Sharing.shareAsync(path, { mimeType: 'text/csv', dialogTitle: 'Export contacts to Google Sheets' });
+              }
+            } catch {}
+          }}>
+            <Ionicons name="cloud-download-outline" size={20} color={colors.brandPrimary} />
+          </Pressable>
+          <Pressable testID="contacts-add-btn" style={styles.headerBtn} onPress={() => router.push('/(tabs)/scan')}>
+            <Ionicons name="add" size={22} color={colors.brandPrimary} />
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.searchWrap}>
