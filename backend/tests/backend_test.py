@@ -361,3 +361,66 @@ def test_protected_endpoints_no_token():
     ]:
         r = requests.request(method, f"{BASE_URL}{path}")
         assert r.status_code == 401, f"{path} should require auth"
+
+
+
+# ============== PUSH NOTIFICATIONS (iter5) ==============
+def test_register_push_requires_auth():
+    """No bearer -> 401, never 5xx."""
+    r = requests.post(f"{BASE_URL}/api/register-push",
+                      json={"platform": "android", "device_token": "fake-token-abc"})
+    assert r.status_code == 401, r.text
+
+
+def test_register_push_deferred_with_placeholder_key(manager_a):
+    """With EMERGENT_PUSH_KEY=placeholder backend must return 201 + deferred, NOT 5xx."""
+    r = manager_a["session"].post(
+        f"{BASE_URL}/api/register-push",
+        json={"platform": "android", "device_token": "TEST_device_token_xyz"})
+    assert r.status_code == 201, f"expected 201, got {r.status_code}: {r.text}"
+    body = r.json()
+    assert body.get("status") == "deferred", body
+    assert "reason" in body
+
+
+def test_register_push_validates_body(manager_a):
+    """Missing required fields -> 422 (Pydantic), not 5xx."""
+    r = manager_a["session"].post(f"{BASE_URL}/api/register-push", json={})
+    assert r.status_code == 422
+
+
+def test_create_contact_does_not_crash_with_placeholder_push(manager_a):
+    """Smoke: creating contact still works; push to teammates is best-effort."""
+    r = manager_a["session"].post(f"{BASE_URL}/api/contacts",
+                                  json={"name": "TEST_PushSmoke",
+                                        "company": "TEST_PSCo",
+                                        "email": f"ps_{RUN_ID}@a.com"})
+    assert r.status_code == 200, r.text
+    c = r.json()
+    assert c["name"] == "TEST_PushSmoke"
+    assert c["workspace_id"] == manager_a["workspace"]["id"]
+
+
+def test_invite_redeem_does_not_crash_with_placeholder_push(manager_a):
+    """Smoke: redeem still works end-to-end even with placeholder push key."""
+    r = manager_a["session"].post(f"{BASE_URL}/api/auth/invite")
+    assert r.status_code == 200
+    code = r.json()["code"]
+    s = _api()
+    r2 = s.post(f"{BASE_URL}/api/auth/redeem",
+                json={"code": code, "email": f"push_{RUN_ID}@example.com",
+                      "password": "pass1234", "name": "Push Tester"})
+    assert r2.status_code == 200, r2.text
+    body = r2.json()
+    assert body["user"]["role"] == "member"
+    assert body["user"]["workspace_id"] == manager_a["workspace"]["id"]
+
+
+def test_scheduler_running():
+    """Confirm scheduler logged startup line."""
+    import subprocess
+    out = subprocess.run(
+        ["bash", "-lc",
+         "grep -h 'Scheduler started' /var/log/supervisor/backend.*.log | tail -1"],
+        capture_output=True, text=True)
+    assert "Scheduler started" in out.stdout, out.stdout

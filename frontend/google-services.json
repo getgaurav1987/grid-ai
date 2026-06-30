@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "669127135247",
+    "project_id": "grid-ai-fded4",
+    "storage_bucket": "grid-ai-fded4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:669127135247:android:1a9ce629b8c442490e137a",
+        "android_client_info": {
+          "package_name": "com.frontend.frontend"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBrTJ5me0t1KO5ILiWMJNbaLBRiS9pKJXI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

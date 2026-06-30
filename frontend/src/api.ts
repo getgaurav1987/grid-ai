@@ -152,6 +152,10 @@ export const api = {
     return res.json() as Promise<{ text: string }>;
   },
 
+  // push
+  registerPush: (body: { platform: 'android' | 'ios'; device_token: string }) =>
+    req<any>('/register-push', { method: 'POST', body: JSON.stringify(body) }),
+
   contactsCsvUrl: () => `${API}/contacts/export.csv`,
   contactVcardUrl: (id: string) => `${API}/contacts/${id}/vcard`,
   publicProfileUrl: (slug: string) => `${API}/public/contact/${slug}`,

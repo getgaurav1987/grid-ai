@@ -10,6 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.frontend.frontend",
       "infoPlist": {
         "NSCameraUsageDescription": "Scan business cards and add selfies to contacts",
         "NSPhotoLibraryUsageDescription": "Upload business card photos from your library",
@@ -17,16 +18,14 @@
       }
     },
     "android": {
+      "package": "com.frontend.frontend",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#1E4D3B"
       },
       "edgeToEdgeEnabled": true,
-      "permissions": [
-        "CAMERA",
-        "RECORD_AUDIO",
-        "READ_EXTERNAL_STORAGE"
-      ]
+      "permissions": ["CAMERA", "RECORD_AUDIO", "READ_EXTERNAL_STORAGE", "POST_NOTIFICATIONS"]
     },
     "web": {
       "bundler": "metro",
@@ -36,6 +35,14 @@
     "plugins": [
       "expo-router",
       "expo-audio",
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#1E4D3B"
+        }
+      ],
       [
         "expo-camera",
         {
@@ -57,8 +64,7 @@
           "resizeMode": "contain",
           "backgroundColor": "#1E4D3B"
         }
-      ],
-      "expo-secure-store"
+      ]
     ],
     "experiments": {
       "typedRoutes": true

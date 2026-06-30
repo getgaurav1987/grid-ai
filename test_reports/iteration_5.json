@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 5 PASSING. Backend 29/29 green: all 23 regression tests from iter4 (auth, contacts CRUD, scan, match, merge, attachments incl video, public profile, translate, followups, appointments, voice/parse-appointment, campaigns, voice-notes, stats, team, invite, redeem, webhook PATCH, workspace isolation) PLUS 6 new push tests (register-push deferred-with-placeholder, 401 without bearer, 422 on missing body, contact-create non-crash with push, invite/redeem non-crash with push, scheduler-running log assertion). POST /api/register-push with EMERGENT_PUSH_KEY=placeholder correctly returns 201 {status:'deferred', reason:'push key not provisioned yet (will activate on deploy)'} — no 5xx. Without bearer = 401. Scheduler logs 'Scheduler started: followup+appt reminders every 5min, daily digest 9am UTC' on startup (3 jobs registered). Best-effort push calls inside /contacts (POST) and /auth/redeem do NOT raise — endpoints return Contact and member token normally. Frontend smoke green on mobile viewport (390x844): /onboarding hero loads with hero copy + three CTAs ('Create workspace', 'I already have an account', 'Joining a team? Enter invite code'); tapping 'Create workspace' shows the signup form with testIDs auth-name-input / auth-workspace-input / auth-email-input / auth-password-input; submitting signup lands on / (tabs) home showing 'Hello, Smoke', the AI Scanner card, the 0/0/0 stats, the four feature cards (Auto Email, WhatsApp Demo LIVE, Voice Calendar, Auto Translation) and the bottom Home/Contacts/Scan/Follow-ups/Profile tab bar — NO red screen, NO runtime crash from new push code paths in _layout.tsx (notification handler is platform-gated and registerForPushAsync is web-safe via early return). Mocked: WhatsApp paid bot, Email send (UI-only), real push delivery (placeholder key — not testable without device + real key).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": ["RN Web deprecation warnings persist (non-blocking): 'shadow*' style props (use boxShadow), 'textShadow*' style props (use textShadow). Cosmetic only."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional, cosmetic) Migrate shadow*/textShadow* RN style props to boxShadow/textShadow to silence RN Web 0.19+ deprecation warnings.",
+    "(No action needed) registerForPushAsync correctly early-returns on web (Platform.OS === 'web'); module-scope notification handler and Android channel are both guarded by Platform checks — confirmed no crash."
+  ],
+  "critical_code_review_comments": [
+    "server.py /api/register-push: correctly returns 201 {status:'deferred', reason:...} when EMERGENT_PUSH_KEY is missing or 'placeholder' — never 5xx. Validates body via Pydantic RegisterPushBody. Returns deferred on 401/5xx from provider too. Good.",
+    "server.py send_push: best-effort with try/except around every httpx call, chunks recipients at 100, supports $idempotency_key (used by all 5 trigger types). Will not propagate exceptions to callers — verified by smoke tests that create_contact and redeem still return normal 200 even with placeholder key.",
+    "server.py three scheduler jobs registered: job_followup_reminders (5min interval), job_appointment_reminders (5min interval), job_daily_digest (CronTrigger 09:00 UTC). Each marks 'reminder_sent_at'/idempotency_key to prevent duplicate nudges. Started inside @app.on_event('startup') with running guard. Shutdown handler closes scheduler + httpx client + mongo client.",
+    "server.py workspace_user_ids correctly excludes the actor (excludes manager when invite redeemed shouldn't matter — manager is owner; correctly excludes the creator on contact.created so the creator doesn't push to themselves).",
+    "frontend/src/push.ts: Platform.OS === 'web' early-return is correct; permissions handled; only calls api.registerPush after token retrieval; swallows errors silently (fire-and-forget pattern as spec'd).",
+    "frontend/app/_layout.tsx: notification handler + android channel only configured when not web; tap-response listener only registered on native; cold-start tap handler uses getLastNotificationResponseAsync — proper Expo Router push deep-link pattern."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (appended 6 new tests for iter5 push notifications + scheduler)"
+  ],
+  "success_rate": {"backend": "100% (29/29)", "frontend": "100% on smoke (hero → signup → tabs render with no crash from push code paths)"},
+  "seed_data_creation": "Per-run unique TEST_ data with RUN_ID suffix (uuid4().hex[:6]): manager A signup (a_<runid>@example.com), manager B signup (b_<runid>@example.com), member redeemed (m_<runid>@example.com), additional iter5 push-flow member (push_<runid>@example.com), contact TEST_Srujana A (hot lead), TEST_PushSmoke contact (created with workspace_id matching A), TEST_Appt appointment, voice-parsed appointment, and a 'Smoke User' workspace from the Playwright signup (smoke_<random6>@example.com). All workspace-scoped — no cross-contamination with the seeded a@b.com manager account.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iter5 adds push notifications via Emergent push API. EMERGENT_PUSH_KEY is intentionally 'placeholder' in preview — deployment auto-swaps. /api/register-push returns 201 + {status:'deferred'} in this state (not 5xx). All push calls inside endpoints (contact.created → push teammates, invite.redeemed → push manager) are wrapped in try/except so they never affect the main response. Three APScheduler jobs run inside the FastAPI process (followup reminders/5min, appt reminders/5min, daily digest 9am UTC) — 'Scheduler started' log line confirms init. Frontend has a module-scope Notifications.setNotificationHandler and Android channel that are platform-gated (skipped on web). registerForPushAsync is called fire-and-forget; web is no-op. Use mobile viewport 390x844 for Playwright. Existing testIDs on onboarding signup form are auth-name-input, auth-workspace-input, auth-email-input, auth-password-input (no auth-submit-btn testID — submit is a Pressable with 'Create workspace' text; can click via get_by_text or by tapping the button at .last for the form submit). Tab bar items don't currently expose 'tab-*' testIDs — tabs are visible by text only. Test creds in /app/memory/test_credentials.md: a@b.com / pass1234.",
+  "rca_of_issue": "No bugs found in iter5. The earlier 'POST /api/register-push 500 Internal Server Error' line in backend logs predates the current code revision (it's from a prior preview run before send_push was wrapped in best-effort try/except and before the placeholder-key short-circuit at the top of register_push was added). Current code returns 201 deferred — verified by the new pytest test_register_push_deferred_with_placeholder_key."
+}

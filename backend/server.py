@@ -23,6 +23,9 @@ import httpx
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 from emergentintegrations.llm.openai.speech_to_text import OpenAISpeechToText
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -37,8 +40,17 @@ JWT_ALG = os.environ.get('JWT_ALG', 'HS256')
 JWT_EXPIRE_DAYS = int(os.environ.get('JWT_EXPIRE_DAYS', '7'))
 GEMINI_MODEL = 'gemini-2.5-flash'
 
+PUSH_BASE_URL = "https://integrations.emergentagent.com"
+PUSH_KEY = os.environ.get("EMERGENT_PUSH_KEY", "placeholder")
+_push_client = httpx.AsyncClient(
+    base_url=PUSH_BASE_URL,
+    headers={"X-Push-Key": PUSH_KEY},
+    timeout=10.0,
+)
+
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
+scheduler = AsyncIOScheduler(timezone="UTC")
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -400,6 +412,62 @@ async def fire_webhook(workspace_id: str, event: str, payload: dict):
     asyncio.create_task(_send())
 
 
+# ============== PUSH NOTIFICATIONS ==============
+class RegisterPushBody(BaseModel):
+    platform: str  # "android" | "ios"
+    device_token: str
+
+
+async def send_push(recipients: List[str], data: dict, idempotency_key: Optional[str] = None) -> None:
+    if not recipients:
+        return
+    chunks = [recipients[i:i + 100] for i in range(0, len(recipients), 100)]
+    for chunk in chunks:
+        payload: dict = {"recipients": chunk, "data": data}
+        if idempotency_key:
+            payload["$idempotency_key"] = idempotency_key
+        try:
+            resp = await _push_client.post("/api/v1/push/trigger", json=payload)
+            if resp.status_code == 401:
+                logger.warning("Push: EMERGENT_PUSH_KEY missing/invalid")
+            elif resp.status_code >= 400:
+                logger.warning(f"Push send failed: {resp.status_code} {resp.text[:200]}")
+        except Exception as e:
+            logger.warning(f"Push send exception (non-blocking): {e}")
+
+
+async def workspace_user_ids(workspace_id: str, exclude_user_id: Optional[str] = None) -> List[str]:
+    docs = await db.users.find({"workspace_id": workspace_id}, {"_id": 0, "id": 1}).to_list(500)
+    ids = [d['id'] for d in docs]
+    if exclude_user_id:
+        ids = [i for i in ids if i != exclude_user_id]
+    return ids
+
+
+@api_router.post("/register-push", status_code=201)
+async def register_push(body: RegisterPushBody, current=Depends(get_current)):
+    user, _ = current
+    # In preview/dev the key is "placeholder"; deployment swaps it for the real value.
+    if not PUSH_KEY or PUSH_KEY == "placeholder":
+        return {"status": "deferred", "reason": "push key not provisioned yet (will activate on deploy)"}
+    try:
+        resp = await _push_client.post(
+            "/api/v1/push/users/register",
+            json={"user_id": user['id'], "platform": body.platform, "device_token": body.device_token},
+        )
+        if resp.status_code == 401:
+            return {"status": "deferred", "reason": "push key invalid"}
+        if resp.status_code >= 500:
+            return {"status": "deferred", "reason": "provider 5xx"}
+        resp.raise_for_status()
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Push register failed: {e}")
+        return {"status": "deferred"}
+    return {"status": "registered"}
+
+
 # ============== AUTH ROUTES ==============
 @api_router.post("/auth/signup")
 async def signup(payload: SignupReq):
@@ -493,6 +561,19 @@ async def redeem(payload: RedeemReq):
     await db.users.insert_one(user_doc)
     await db.invites.update_one({"id": inv['id']}, {"$set": {"used": True}})
     user_doc.pop("_id", None)
+    # Notify manager
+    try:
+        await send_push(
+            recipients=[ws['owner_user_id']],
+            data={
+                "title": "Teammate joined",
+                "message": f"{payload.name} joined {ws['name']}",
+                "action_url": "/(tabs)/profile",
+            },
+            idempotency_key=f"redeem-{user_id}",
+        )
+    except Exception as e:
+        logger.warning(f"Push (invite.redeemed) skipped: {e}")
     token = make_token(user_id, ws['id'], "member")
     return {
         "token": token,
@@ -677,6 +758,21 @@ async def create_contact(payload: ContactCreate, current=Depends(get_current)):
     )
     await db.contacts.insert_one(c.dict())
     await fire_webhook(ws['id'], "contact.created", c.dict())
+    # Notify other workspace members
+    try:
+        recipients = await workspace_user_ids(ws['id'], exclude_user_id=user['id'])
+        if recipients:
+            await send_push(
+                recipients=recipients,
+                data={
+                    "title": f"New contact in {ws['name']}",
+                    "message": f"{user.get('name')} added {c.name}{(' from ' + c.company) if c.company else ''}",
+                    "action_url": f"/contact/{c.id}",
+                },
+                idempotency_key=f"contact-created-{c.id}",
+            )
+    except Exception as e:
+        logger.warning(f"Push (contact.created) skipped: {e}")
     return c
 
 
@@ -1094,6 +1190,103 @@ async def root():
     return {"service": "Grid AI", "status": "ok"}
 
 
+# ============== SCHEDULED JOBS ==============
+async def job_followup_reminders():
+    """Notify owner when a pending followup is due within 1 hour or already overdue."""
+    now = datetime.now(timezone.utc)
+    soon = now + timedelta(hours=1)
+    docs = await db.followups.find({"status": "pending"}, {"_id": 0}).to_list(2000)
+    for f in docs:
+        try:
+            due = datetime.fromisoformat(f['due_at'])
+        except Exception:
+            continue
+        if due > soon:
+            continue
+        # Already nudged?
+        if f.get('reminder_sent_at'):
+            continue
+        try:
+            await send_push(
+                recipients=[f['owner_user_id']],
+                data={
+                    "title": "Follow-up due" if due > now else "Overdue follow-up",
+                    "message": f"{f['contact_name']}{(' (' + (f.get('contact_company') or '') + ')') if f.get('contact_company') else ''}",
+                    "action_url": f"/contact/{f['contact_id']}",
+                },
+                idempotency_key=f"fu-reminder-{f['id']}",
+            )
+            await db.followups.update_one({"id": f['id']}, {"$set": {"reminder_sent_at": now.isoformat()}})
+        except Exception as e:
+            logger.warning(f"Push (fu reminder) skipped: {e}")
+
+
+async def job_appointment_reminders():
+    """Notify owner 30 minutes before an appointment starts."""
+    now = datetime.now(timezone.utc)
+    cutoff = now + timedelta(minutes=30)
+    docs = await db.appointments.find({}, {"_id": 0}).to_list(2000)
+    for a in docs:
+        try:
+            start = datetime.fromisoformat(a['start_at'])
+        except Exception:
+            continue
+        if start < now or start > cutoff:
+            continue
+        if a.get('reminder_sent_at'):
+            continue
+        try:
+            await send_push(
+                recipients=[a['owner_user_id']],
+                data={
+                    "title": "Upcoming appointment",
+                    "message": f"{a['title']} in 30 min{(' · ' + a['location']) if a.get('location') else ''}",
+                    "action_url": "/calendar",
+                },
+                idempotency_key=f"appt-reminder-{a['id']}",
+            )
+            await db.appointments.update_one({"id": a['id']}, {"$set": {"reminder_sent_at": now.isoformat()}})
+        except Exception as e:
+            logger.warning(f"Push (appt reminder) skipped: {e}")
+
+
+async def job_daily_digest():
+    """At 9am UTC, send each user a digest of today's follow-ups."""
+    users = await db.users.find({}, {"_id": 0, "id": 1, "workspace_id": 1, "name": 1}).to_list(2000)
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_end = today_start + timedelta(days=1)
+    for u in users:
+        try:
+            count = await db.followups.count_documents({
+                "owner_user_id": u['id'],
+                "status": "pending",
+                "due_at": {"$gte": today_start.isoformat(), "$lt": today_end.isoformat()},
+            })
+            if count == 0:
+                continue
+            await send_push(
+                recipients=[u['id']],
+                data={
+                    "title": f"Good morning, {(u.get('name') or '').split(' ')[0]}",
+                    "message": f"You have {count} follow-up{'s' if count != 1 else ''} today",
+                    "action_url": "/(tabs)/followups",
+                },
+                idempotency_key=f"digest-{u['id']}-{today_start.date().isoformat()}",
+            )
+        except Exception as e:
+            logger.warning(f"Push (digest) skipped: {e}")
+
+
+@app.on_event("startup")
+async def start_scheduler():
+    if not scheduler.running:
+        scheduler.add_job(job_followup_reminders, IntervalTrigger(minutes=5), id="followup-reminders", replace_existing=True)
+        scheduler.add_job(job_appointment_reminders, IntervalTrigger(minutes=5), id="appt-reminders", replace_existing=True)
+        scheduler.add_job(job_daily_digest, CronTrigger(hour=9, minute=0), id="daily-digest", replace_existing=True)
+        scheduler.start()
+        logger.info("Scheduler started: followup+appt reminders every 5min, daily digest 9am UTC")
+
+
 app.include_router(api_router)
 app.add_middleware(
     CORSMiddleware, allow_credentials=True, allow_origins=["*"],
@@ -1103,4 +1296,7 @@ app.add_middleware(
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+    await _push_client.aclose()
     client.close()

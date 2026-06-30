@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { api, saveSession } from '@/src/api';
+import { registerForPushAsync } from '@/src/push';
 import { colors, spacing, radius, typography } from '@/src/theme';
 
 type Mode = 'hero' | 'signin' | 'signup' | 'invite';
@@ -28,6 +29,8 @@ export default function Onboarding() {
 
   const goAfter = async (token: string, user: any, ws: any) => {
     await saveSession(token, user, ws);
+    // Fire and forget push registration — never block UX
+    registerForPushAsync();
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     router.replace('/(tabs)');
   };

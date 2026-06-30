@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Platform, View, ActivityIndicator } from 'react-native';
 import { colors } from '@/src/theme';
 import { getToken } from '@/src/api';
+import { registerForPushAsync } from '@/src/push';
 
 export default function TabsLayout() {
   const router = useRouter();
@@ -17,6 +18,8 @@ export default function TabsLayout() {
         return;
       }
       setChecked(true);
+      // Re-register push token on every app open (tokens rotate)
+      registerForPushAsync();
     })();
   }, [router]);
 
