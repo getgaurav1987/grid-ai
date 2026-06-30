@@ -22,7 +22,7 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
-GEMINI_MODEL = 'gemini-3-flash-preview'
+GEMINI_MODEL = 'gemini-2.5-flash'
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")

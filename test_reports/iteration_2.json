@@ -1,0 +1,30 @@
+{
+  "summary": "RETEST PASS for both targeted fixes. (1) POST /api/scan/business-card now returns 200 with a fully populated ScanResult via Gemini 2.5 Flash (name='Aarav Mehta', email='aarav.mehta@acme.com', phones=['+91 98765 43210'], plus title/company/address/website). The previous LiteLLM 'Budget exceeded' error on gemini-3-flash-preview is resolved by switching GEMINI_MODEL to gemini-2.5-flash. (2) /whatsapp-demo no longer crashes — testID whatsapp-demo-screen mounts, the mocked script animates in (image bubble + 'Got it! Analyzing your card…' + B. Srujana contact card with phones/email/address + 'You have 16 scan credits left' + MOCKED tag visible in header). Scan-another & Buy-credits buttons render and back navigation works. Full backend suite 16/16 (100%). Only 1 console warning remains: 'shadow*' style props deprecated (pre-existing, non-blocking).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": ["Console warning still present: '\"shadow*\" style props are deprecated. Use boxShadow.' — non-blocking, low priority."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Migrate remaining shadow* style props to boxShadow to silence RN Web 0.19+ deprecation warning."
+  ],
+  "critical_code_review_comments": [
+    "server.py:25 GEMINI_MODEL = 'gemini-2.5-flash' — correct fix; vision call now succeeds with the Emergent LLM key.",
+    "whatsapp-demo.tsx:38-47 — closure bug correctly fixed: `const next = SCRIPT[i]; i += 1;` is now captured BEFORE setMsgs functional updater, and useEffect returns a cleanup that cancels all pending timers and sets a cancelled flag. No undefined push, no StrictMode double-tick crash."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "100% on targeted retest (whatsapp-demo full script renders without error)"},
+  "seed_data_creation": "Existing TEST_-prefixed fixtures from iteration_1 reused (contacts/followups/campaigns/voice notes). One additional TEST_Cascade contact created+deleted by cascade test.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Both previously-reported critical bugs are resolved. /api/scan/business-card on gemini-2.5-flash extracts all common fields from a realistic JPEG. /whatsapp-demo animates the 4-message MOCKED script reliably. Only cosmetic shadow* deprecation warning remains.",
+  "rca_of_issue": "Iter1 RCAs both addressed: (1) Switching model id from gemini-3-flash-preview → gemini-2.5-flash resolves the LiteLLM per-model 'Budget has been exceeded' error for multimodal/image inputs on the Emergent LLM key. (2) Capturing SCRIPT[i] into a local `next` before the async functional updater + cleanup of pending setTimeouts eliminates the closure-over-mutating-counter and StrictMode duplicate-tick that pushed `undefined` into msgs."
+}

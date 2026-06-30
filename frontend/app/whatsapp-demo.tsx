@@ -31,16 +31,25 @@ export default function WhatsAppDemo() {
   const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
-    let i = 0;
+    let cancelled = false;
+    const timers: any[] = [];
     setMsgs([]);
+    let i = 0;
     const tick = () => {
+      if (cancelled) return;
       if (i >= SCRIPT.length) return;
-      setMsgs((m) => [...m, SCRIPT[i]]);
-      i++;
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
-      setTimeout(tick, 1100);
+      const next = SCRIPT[i];
+      i += 1;
+      if (!next) return;
+      setMsgs((m) => [...m, next]);
+      timers.push(setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60));
+      timers.push(setTimeout(tick, 1100));
     };
-    setTimeout(tick, 500);
+    timers.push(setTimeout(tick, 500));
+    return () => {
+      cancelled = true;
+      timers.forEach((t) => clearTimeout(t));
+    };
   }, []);
 
   return (
