@@ -58,6 +58,7 @@ Forest Green (`#1E4D3B`) + Slate corporate palette. Light theme, iOS-native spac
 ## Integrations
 - **Gemini 2.5 Flash** (OCR, dedup, translation, appointment parsing, follow-up text) — Emergent Universal Key
 - **OpenAI Whisper-1** (speech-to-text) — Emergent Universal Key
+- **Emergent-managed Push Notifications** — `EMERGENT_PUSH_KEY` (placeholder in preview; auto-resolved on deploy). 5 triggers wired: new-contact-to-teammates, invite-redeemed-to-manager, follow-up-reminder (1h before / overdue, every 5 min check), appointment-reminder (30 min before, every 5 min check), daily 9am UTC digest. Android needs `/app/frontend/google-services.json` (provided by user). Real delivery requires Publish + native build.
 - **Generic CRM webhook** — workspace-configured URL, fires on contact create/update
 - **WhatsApp messaging**: MOCKED (paid bot deferred per user)
 - **Email send**: stub (no key supplied) — UI saves campaigns; SendGrid/Resend ready to wire
