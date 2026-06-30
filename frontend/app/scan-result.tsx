@@ -17,11 +17,14 @@ export default function ScanResult() {
   const p = useLocalSearchParams<{
     name: string; title: string; company: string; email: string; phones: string;
     address: string; website: string; linkedin: string; image_b64: string;
-    detected_language: string;
+    detected_language: string; lead_status_suggestion: string; match_payload: string;
   }>();
 
   let phonesInit: string[] = [];
   try { phonesInit = JSON.parse(String(p.phones || '[]')); } catch {}
+  let matchInit: any = null;
+  try { matchInit = p.match_payload ? JSON.parse(String(p.match_payload)) : null; } catch {}
+  void matchInit;
 
   const [name, setName] = useState(String(p.name || ''));
   const [title, setTitle] = useState(String(p.title || ''));
@@ -78,12 +81,19 @@ export default function ScanResult() {
     setBusy(true);
     try {
       const phones = [phone, phone2].map((s) => s.trim()).filter(Boolean);
-      const c = await api.createContact({
+      const payload = {
         name: name.trim(), title, company, email, phones, address, website, linkedin, event,
         image_b64: imgFront || undefined,
         image_back_b64: imgBack || undefined,
         original_lang: detectedLang || undefined,
-      });
+        lead_status: leadStatus,
+      };
+      let c: any;
+      if (match?.is_match && match?.contact_id) {
+        c = await api.merge(match.contact_id, payload, true);
+      } else {
+        c = await api.createContact(payload);
+      }
       if (createFollowup) {
         await api.createFollowup(c.id, 1, 'whatsapp');
       }
@@ -143,6 +153,39 @@ export default function ScanResult() {
               <Text style={[styles.aiBadgeTxt, { color: colors.warning }]}>{detectedLang.toUpperCase()}</Text>
             </View>
           )}
+        </View>
+
+        {match?.is_match && (
+          <View style={styles.matchCard} testID="dedup-match-card">
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <Ionicons name="git-merge" size={18} color={colors.brandPrimary} />
+              <Text style={styles.matchTitle}>We think this is the same person</Text>
+            </View>
+            <Text style={styles.matchReason} numberOfLines={3}>{match.reason || 'Existing contact detected with matching identifiers.'}</Text>
+            {Object.keys(match.changes || {}).length > 0 && (
+              <View style={styles.changesBox}>
+                <Text style={styles.changesTitle}>Changes we&apos;ll apply:</Text>
+                {Object.entries(match.changes).map(([k, v]) => (
+                  <Text key={k} style={styles.changesRow}>• {k}: <Text style={{ color: colors.brandPrimary, fontWeight: '600' }}>{String(v)}</Text></Text>
+                ))}
+              </View>
+            )}
+            <Text style={styles.matchHint}>Saving will merge into the existing record. Tap a field to override.</Text>
+          </View>
+        )}
+
+        <View style={[styles.aiBadgeRow, { marginTop: spacing.md }]}>
+          <Text style={[typography.label, { width: '100%', marginBottom: spacing.xs }]}>Lead temperature</Text>
+          {(['hot', 'warm', 'cold'] as const).map((s) => {
+            const sel = leadStatus === s;
+            const color = s === 'hot' ? colors.error : s === 'warm' ? colors.warning : colors.info;
+            return (
+              <Pressable key={s} testID={`lead-${s}`} onPress={() => setLeadStatus(s)} style={[styles.leadChip, sel && { backgroundColor: color, borderColor: color }]}>
+                <View style={[styles.leadDot, { backgroundColor: sel ? '#fff' : color }]} />
+                <Text style={[styles.leadChipTxt, sel && { color: '#fff' }]}>{s.toUpperCase()}</Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         <View style={styles.form}>

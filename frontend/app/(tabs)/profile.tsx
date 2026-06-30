@@ -3,28 +3,38 @@ import { View, Text, ScrollView, Pressable, StyleSheet, Alert } from 'react-nati
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clearUser, getStoredUser, UserProfile } from '@/src/api';
+import { clearSession, getStoredSession, api } from '@/src/api';
 import { colors, spacing, radius, typography } from '@/src/theme';
 
 export default function Profile() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUser] = useState<any>(null);
+  const [workspace, setWorkspace] = useState<any>(null);
+  const [team, setTeam] = useState<{ members: any[]; is_manager: boolean } | null>(null);
 
   useFocusEffect(useCallback(() => {
-    getStoredUser().then(setUser);
+    getStoredSession().then((s) => { setUser(s?.user || null); setWorkspace(s?.workspace || null); });
+    api.team().then((t) => setTeam(t)).catch(() => {});
   }, []));
 
   const logout = async () => {
-    Alert.alert('Sign out', 'You will need to set up again.', [
+    Alert.alert('Sign out', 'You will need to sign in again.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign out', style: 'destructive', onPress: async () => {
-          await clearUser();
+          await clearSession();
           router.replace('/onboarding');
         },
       },
     ]);
+  };
+
+  const createInvite = async () => {
+    try {
+      const r = await api.invite();
+      Alert.alert('Invite code', `Share with teammate:\n\n${r.code}\n\nThey can enter this on the welcome screen to join "${r.workspace_name}".`);
+    } catch (e: any) { Alert.alert('Error', e?.message || ''); }
   };
 
   const features = [
@@ -47,7 +57,13 @@ export default function Profile() {
           </View>
           <Text style={styles.name}>{user?.name || 'User'}</Text>
           {!!user?.email && <Text style={styles.email}>{user.email}</Text>}
-          {!!user?.company && <Text style={styles.email}>{user.company}</Text>}
+          {!!workspace?.name && (
+            <View style={styles.wsPill} testID="ws-pill">
+              <Ionicons name="business-outline" size={12} color={colors.brandPrimary} />
+              <Text style={styles.wsPillTxt}>{workspace.name}</Text>
+              {user?.role === 'manager' && <View style={styles.managerTag}><Text style={styles.managerTagTxt}>MANAGER</Text></View>}
+            </View>
+          )}
         </View>
 
         <View style={styles.planCard}>
@@ -65,6 +81,32 @@ export default function Profile() {
           <Ionicons name="rocket-outline" size={18} color="#fff" />
           <Text style={styles.upgradeBtnTxt}>Upgrade to Pro</Text>
         </Pressable>
+
+        {team && (
+          <>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.xl, marginTop: spacing.xl, marginBottom: spacing.md }}>
+              <Text style={[typography.h3]}>Team ({team.members.length})</Text>
+              {team.is_manager && (
+                <Pressable testID="invite-teammate-btn" onPress={createInvite} style={styles.inviteBtn}>
+                  <Ionicons name="person-add-outline" size={14} color={colors.brandPrimary} />
+                  <Text style={styles.inviteBtnTxt}>Invite</Text>
+                </Pressable>
+              )}
+            </View>
+            <View style={styles.teamList}>
+              {team.members.map((m) => (
+                <View key={m.id} style={styles.teamRow} testID={`team-member-${m.id}`}>
+                  <View style={styles.teamAvatar}><Text style={styles.teamAvatarTxt}>{(m.name?.[0] || '?').toUpperCase()}</Text></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.teamName}>{m.name} {m.id === user?.id && <Text style={{ color: colors.onSurfaceTertiary }}>(you)</Text>}</Text>
+                    <Text style={styles.teamSub}>{m.role} · {m.contact_count} contacts</Text>
+                  </View>
+                  {m.role === 'manager' && <Ionicons name="ribbon" size={16} color={colors.brandPrimary} />}
+                </View>
+              ))}
+            </View>
+          </>
+        )}
 
         <Text style={styles.sectionTitle}>Powerful features</Text>
         <View style={styles.featureGrid}>
@@ -125,6 +167,18 @@ const styles = StyleSheet.create({
   featureIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.brandTertiary, alignItems: 'center', justifyContent: 'center' },
   featureLabel: { fontSize: 12, color: colors.onSurface, fontWeight: '600', textAlign: 'center' },
   list: { marginHorizontal: spacing.xl, backgroundColor: colors.surfaceSecondary, borderRadius: radius.md, overflow: 'hidden' },
+  wsPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.brandTertiary, paddingHorizontal: spacing.md, paddingVertical: 4, borderRadius: radius.pill, marginTop: spacing.sm },
+  wsPillTxt: { color: colors.brandPrimary, fontSize: 12, fontWeight: '600' },
+  managerTag: { backgroundColor: colors.brandPrimary, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginLeft: 6 },
+  managerTagTxt: { color: '#fff', fontSize: 9, fontWeight: '800', letterSpacing: 0.4 },
+  inviteBtn: { flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: colors.brandTertiary, borderRadius: radius.pill },
+  inviteBtnTxt: { color: colors.brandPrimary, fontWeight: '600', fontSize: 12 },
+  teamList: { marginHorizontal: spacing.xl, backgroundColor: colors.surfaceSecondary, borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: colors.border },
+  teamRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomColor: colors.divider, borderBottomWidth: 1 },
+  teamAvatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.brandPrimary, alignItems: 'center', justifyContent: 'center' },
+  teamAvatarTxt: { color: '#fff', fontWeight: '700' },
+  teamName: { fontSize: 14, color: colors.onSurface, fontWeight: '600' },
+  teamSub: { fontSize: 12, color: colors.onSurfaceSecondary, textTransform: 'capitalize' },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomColor: colors.divider, borderBottomWidth: 1 },
   rowIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandTertiary, alignItems: 'center', justifyContent: 'center' },
   rowLabel: { flex: 1, fontSize: 14, color: colors.onSurface, fontWeight: '500' },

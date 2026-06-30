@@ -3,7 +3,7 @@ import { View, Text, ScrollView, Pressable, StyleSheet, RefreshControl } from 'r
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, getStoredUser, UserProfile } from '@/src/api';
+import { api, getStoredSession } from '@/src/api';
 import { colors, spacing, radius, typography } from '@/src/theme';
 
 export default function Home() {
@@ -14,8 +14,8 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
-    const u = await getStoredUser();
-    setUser(u);
+    const s = await getStoredSession();
+    setUser(s?.user || null);
     try { setStats(await api.stats()); } catch {}
   }, []);
 

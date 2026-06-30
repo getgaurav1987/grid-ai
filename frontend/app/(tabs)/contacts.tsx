@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import {
-  View, Text, FlatList, TextInput, Pressable, StyleSheet, RefreshControl, ActivityIndicator,
+  View, Text, FlatList, TextInput, Pressable, StyleSheet, RefreshControl, ActivityIndicator, ScrollView,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,20 +13,21 @@ export default function Contacts() {
   const insets = useSafeAreaInsets();
   const [items, setItems] = useState<any[]>([]);
   const [q, setQ] = useState('');
+  const [lead, setLead] = useState<'all' | 'hot' | 'warm' | 'cold'>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async (query?: string) => {
+  const load = useCallback(async (query?: string, l?: string) => {
     try {
-      const list = await api.listContacts(query);
+      const list = await api.listContacts({ q: query, lead_status: (l && l !== 'all') ? l : undefined });
       setItems(list);
     } catch {}
     finally { setLoading(false); }
   }, []);
 
-  useFocusEffect(useCallback(() => { setLoading(true); load(q); }, [load, q]));
+  useFocusEffect(useCallback(() => { setLoading(true); load(q, lead); }, [load, q, lead]));
 
-  const onRefresh = async () => { setRefreshing(true); await load(q); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await load(q, lead); setRefreshing(false); };
 
   const initials = (name: string) =>
     name.split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join('');
@@ -63,12 +64,25 @@ export default function Contacts() {
         <TextInput
           testID="contacts-search-input"
           value={q}
-          onChangeText={(t) => { setQ(t); load(t); }}
+          onChangeText={(t) => { setQ(t); load(t, lead); }}
           placeholder="Search by name, company, email"
           placeholderTextColor={colors.onSurfaceTertiary}
           style={styles.searchInput}
         />
       </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+        {(['all', 'hot', 'warm', 'cold'] as const).map((s) => {
+          const sel = lead === s;
+          const color = s === 'hot' ? colors.error : s === 'warm' ? colors.warning : s === 'cold' ? colors.info : colors.brandPrimary;
+          return (
+            <Pressable key={s} testID={`filter-${s}`} onPress={() => { setLead(s); load(q, s); }} style={[styles.filterChip, sel && { backgroundColor: color, borderColor: color }]}>
+              {s !== 'all' && <View style={[styles.filterDot, { backgroundColor: sel ? '#fff' : color }]} />}
+              <Text style={[styles.filterTxt, sel && { color: '#fff' }]}>{s.toUpperCase()}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
 
       {loading ? (
         <View style={styles.center}><ActivityIndicator color={colors.brandPrimary} /></View>
@@ -97,7 +111,14 @@ export default function Contacts() {
             >
               <View style={styles.avatar}><Text style={styles.avatarTxt}>{initials(item.name || '?') || '?'}</Text></View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
+                  {!!item.lead_status && (
+                    <View style={[styles.miniDot, {
+                      backgroundColor: item.lead_status === 'hot' ? colors.error : item.lead_status === 'cold' ? colors.info : colors.warning,
+                    }]} />
+                  )}
+                </View>
                 <Text style={styles.rowSub} numberOfLines={1}>
                   {[item.title, item.company].filter(Boolean).join(' · ') || item.email || ' '}
                 </Text>
@@ -133,4 +154,9 @@ const styles = StyleSheet.create({
   avatarTxt: { color: '#fff', fontWeight: '700' },
   rowName: { ...typography.h3, fontSize: 16 },
   rowSub: { ...typography.caption, marginTop: 2 },
+  filterRow: { gap: spacing.sm, paddingHorizontal: spacing.xl, paddingBottom: spacing.md },
+  filterChip: { flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, flexShrink: 0, height: 36 },
+  filterTxt: { fontWeight: '700', fontSize: 11, color: colors.onSurface, letterSpacing: 0.4 },
+  filterDot: { width: 7, height: 7, borderRadius: 4 },
+  miniDot: { width: 8, height: 8, borderRadius: 4 },
 });

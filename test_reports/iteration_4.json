@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 4 PASSING. Backend 23/23 green covering all new auth + workspace + dedup + lead-status + voice→appointment + webhook + public profile + video attachment + workspace-isolation behaviors. Frontend smoke green: /onboarding hero shows the three CTAs (Create workspace / Sign in / Invite code), tapping signup → filling name/email/password → Create workspace lands on /(tabs) successfully; Profile tab renders workspace pill (ws-pill) with MANAGER badge, Team (1) list with the current user, and invite-teammate-btn for the manager. No red screens. Tested two separate signups proves workspace isolation: B's GET /contacts and GET /contacts/{A's id} return empty/404 respectively, and /translate on a foreign contact returns 404. /api/auth/me requires Bearer (401 without). /api/scan/business-card now 401 without token and returns lead_status_suggestion ∈ {hot,warm,cold} + detected_language. /api/contacts/match correctly finds existing contact by email+phone and returns is_match=false for unrelated data. /api/contacts/merge unions phones and accepts non-empty field changes. /api/voice/parse-appointment with the Friday-3pm transcript returns has_appointment=true and persists Appointment(source='voice'); 'random note about coffee' returns has_appointment=false. /api/workspace/webhook is manager-only (member gets 403). /api/stats now exposes hot/warm/cold/appointments. Public /api/public/contact/{slug} returns sanitized contact (no owner_user_id/workspace_id/notes/lead_status) and 404 for unknown slug. CSV export header includes Lead Status and Owner columns. Mocked: WhatsApp paid bot, email send (UI-only).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": ["RN Web deprecation warnings persist: 'shadow*' style props (use boxShadow), 'textShadow*' style props (use textShadow), props.pointerEvents (use style.pointerEvents) — non-blocking cosmetic warnings only."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Address RN Web 0.19+ deprecations: migrate shadow*/textShadow* style props to boxShadow/textShadow and props.pointerEvents to style.pointerEvents to silence console warnings.",
+    "(Nice-to-have) Profile screen testIDs differ slightly from the request: the screen renders ws-pill (not profile-workspace-pill) and invite-teammate-btn (not profile-invite-btn). Either rename testIDs to match the documented names or update docs — functionally everything is wired."
+  ],
+  "critical_code_review_comments": [
+    "server.py auth: bcrypt + python-jose JWT correctly used; token includes sub/workspace_id/role/exp. get_current dependency strips password_hash and _id when returning user; uses role from token (not stale DB role). Good.",
+    "server.py /auth/redeem atomically marks invite used and refuses reuse; duplicate email check present.",
+    "server.py /contacts and all resource routes consistently filter by ws['id'] from JWT — verified no cross-workspace leakage in tests.",
+    "server.py /contacts/match builds an OR clause from email/phone-tail/name and asks Gemini to confirm — works correctly on the LLM path; non-LLM fallback returns no-match if Gemini fails (safe default).",
+    "server.py /contacts/merge unions phones, fills empty fields, and accepts replacements when accept_changes=True; preserves contact_id; fires webhook on update.",
+    "server.py /public/contact/{slug} correctly projects out owner_user_id, workspace_id, notes, lead_status — sanitized as required.",
+    "server.py /workspace/webhook — manager-only role check works; member receives 403. Webhook posts are fire-and-forget via asyncio.create_task (no blocking, no retries — acceptable for v1).",
+    "server.py /voice/parse-appointment passes today's UTC datetime into the system prompt so Gemini can resolve 'Friday' → ISO date; returns has_appointment=false when no date/time mentioned. Verified with both positive and negative transcripts.",
+    "server.py Attachment model accepts video_url without image_b64 (both Optional). POST /attachments with kind='video' + video_url works; DELETE pulls by id atomically.",
+    "server.py /stats now counts hot/warm/cold/appointments scoped by workspace_id."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (full rewrite for iter4: 23 tests covering auth, workspace isolation, dedup match/merge, video attachments, public profile, voice appointment, webhook ACL, stats fields)"
+  ],
+  "success_rate": {"backend": "100% (23/23)", "frontend": "100% on smoke (hero → signup → tabs → profile shows ws pill + team + invite button for manager)"},
+  "seed_data_creation": "Per-run unique TEST_ data with RUN_ID suffix: two manager signups (a_<runid>@example.com, b_<runid>@example.com), one member redeemed (m_<runid>@example.com), contact 'TEST_Srujana A' (hot), TEST_Appt appointment, voice-parsed appointment, and a 'UI User <suffix>' workspace from the Playwright signup. All workspace-scoped — no cross-contamination with the seeded a@b.com manager account from /app/memory/test_credentials.md.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "DB has been wiped at start of iter4 — every run creates fresh signup accounts with unique RUN_ID suffixes (uuid4().hex[:6]) so reruns don't collide on duplicate-email errors. To exercise authenticated endpoints, sign up first, then attach Authorization: Bearer <token>. /api/auth/me requires the header. For dedup tests, the LLM (Gemini) is asked to decide is_match — phone-tail regex over 7+ digits and email/name exact-match are used to narrow candidates first. Profile screen testIDs are ws-pill and invite-teammate-btn (not profile-workspace-pill/profile-invite-btn). Mocked integrations: WhatsApp bot and email send (UI-only, no SendGrid).",
+  "rca_of_issue": "No bugs found in iter4 — all endpoints behaved as specified on first run."
+}

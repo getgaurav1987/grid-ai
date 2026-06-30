@@ -1,16 +1,16 @@
 import { useEffect } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { getStoredUser } from '@/src/api';
+import { getStoredSession, getToken } from '@/src/api';
 import { colors } from '@/src/theme';
 
 export default function Index() {
   const router = useRouter();
-
   useEffect(() => {
     (async () => {
-      const u = await getStoredUser();
-      router.replace(u ? '/(tabs)' : '/onboarding');
+      const token = await getToken();
+      const sess = await getStoredSession();
+      router.replace(token && sess ? '/(tabs)' : '/onboarding');
     })();
   }, [router]);
 

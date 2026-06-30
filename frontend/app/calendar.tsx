@@ -83,6 +83,21 @@ export default function Calendar() {
     } catch (e: any) { Alert.alert('Error', e?.message); } finally { setBusy(false); }
   };
 
+  const parseAppt = async () => {
+    if (!transcript.trim()) { Alert.alert('Need transcript', 'Record or type something first.'); return; }
+    setParsing(true);
+    try {
+      const r = await api.parseAppointment(transcript);
+      if (r.has_appointment) {
+        Alert.alert('Appointment created', `${r.appointment.title}\n${new Date(r.appointment.start_at).toLocaleString()}\n${r.appointment.location || ''}`);
+        load();
+      } else {
+        Alert.alert('No date detected', 'Could not find a date/time in this note. Try saying "meet Aarav on Tuesday at 3pm in Bangalore".');
+      }
+    } catch (e: any) { Alert.alert('Parse failed', e?.message || ''); }
+    finally { setParsing(false); }
+  };
+
   const isRecording = recorderState.isRecording;
 
   return (
@@ -142,7 +157,36 @@ export default function Calendar() {
             </>
           )}
         </Pressable>
+        <Pressable testID="parse-appointment" onPress={parseAppt} disabled={parsing || !transcript.trim()} style={({ pressed }) => [styles.parseBtn, pressed && { opacity: 0.85 }, (parsing || !transcript.trim()) && { opacity: 0.5 }]}>
+          {parsing ? <ActivityIndicator color={colors.brandPrimary} /> : (
+            <>
+              <Ionicons name="calendar" size={16} color={colors.brandPrimary} />
+              <Text style={styles.parseBtnTxt}>Extract appointment from this note</Text>
+            </>
+          )}
+        </Pressable>
       </View>
+
+      {appointments.length > 0 && (
+        <>
+          <Text style={styles.sectionTitle}>Upcoming appointments</Text>
+          <View style={{ gap: spacing.md, paddingHorizontal: spacing.xl }}>
+            {appointments.map((a) => (
+              <View key={a.id} style={styles.apptCard} testID={`appt-${a.id}`}>
+                <View style={styles.apptIcon}><Ionicons name="calendar-clear" size={18} color={colors.brandPrimary} /></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.apptTitle}>{a.title}</Text>
+                  <Text style={styles.apptTime}>{new Date(a.start_at).toLocaleString()}</Text>
+                  {!!a.location && <Text style={styles.apptLoc}>{a.location}</Text>}
+                </View>
+                {a.source === 'voice' && (
+                  <View style={styles.voiceTag}><Ionicons name="mic" size={10} color="#fff" /></View>
+                )}
+              </View>
+            ))}
+          </View>
+        </>
+      )}
 
       <Text style={styles.sectionTitle}>Recent notes</Text>
       {notes.length === 0 ? (
@@ -187,4 +231,12 @@ const styles = StyleSheet.create({
   noteTitle: { ...typography.h3, fontSize: 15 },
   noteText: { ...typography.body, color: colors.onSurfaceSecondary, fontSize: 13, marginTop: 2 },
   noteMeta: { ...typography.caption, marginTop: spacing.xs },
+  parseBtn: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, paddingVertical: spacing.md, paddingHorizontal: spacing.xl, borderRadius: radius.lg, marginTop: spacing.sm, alignSelf: 'stretch', borderWidth: 1, borderColor: colors.border },
+  parseBtnTxt: { color: colors.brandPrimary, fontWeight: '600', fontSize: 13 },
+  apptCard: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', backgroundColor: colors.brandTertiary, padding: spacing.lg, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  apptIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  apptTitle: { fontSize: 14, fontWeight: '700', color: colors.onSurface },
+  apptTime: { fontSize: 12, color: colors.brandPrimary, fontWeight: '600', marginTop: 2 },
+  apptLoc: { fontSize: 12, color: colors.onSurfaceSecondary, marginTop: 2 },
+  voiceTag: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.brandPrimary, alignItems: 'center', justifyContent: 'center' },
 });

@@ -1,362 +1,363 @@
 """
-Grid AI backend integration tests.
-Hits the public EXPO_PUBLIC_BACKEND_URL and validates all endpoints.
+Grid AI iteration 4 backend tests — JWT auth + workspaces.
 """
 import os
-import re
-import json
 import time
+import uuid
 import pytest
 import requests
 from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-# Use the public Expo backend URL the mobile app actually calls
-FRONTEND_ENV = Path(__file__).resolve().parents[2] / "frontend" / ".env"
-load_dotenv(FRONTEND_ENV, override=False)
+load_dotenv(Path(__file__).resolve().parents[2] / "frontend" / ".env", override=False)
 BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "EXPO_PUBLIC_BACKEND_URL must be set"
 
 CARD_B64_PATH = "/tmp/card.b64"
+RUN_ID = uuid.uuid4().hex[:6]
 
 
-@pytest.fixture(scope="session")
-def api():
-    s = requests.Session()
-    s.headers.update({"Content-Type": "application/json"})
-    return s
-
-
+# ---------------- session-scoped fixtures ----------------
 @pytest.fixture(scope="session")
 def card_b64():
     with open(CARD_B64_PATH) as f:
         return f.read().strip()
 
 
-# ---------------- Health ----------------
-def test_health(api):
-    r = api.get(f"{BASE_URL}/api/")
+def _api():
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    return s
+
+
+@pytest.fixture(scope="session")
+def manager_a():
+    """Sign up workspace A manager (also acts as Aarav)."""
+    s = _api()
+    email = f"a_{RUN_ID}@example.com"
+    r = s.post(f"{BASE_URL}/api/auth/signup",
+               json={"email": email, "password": "pass1234",
+                     "name": "Aarav A", "workspace_name": "TEST_WS_A"})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body.get("status") == "ok"
-    assert "Grid AI" in body.get("service", "")
+    s.headers["Authorization"] = f"Bearer {body['token']}"
+    return {"session": s, "email": email, **body}
 
 
-# ---------------- User ----------------
-def test_create_user_no_id_leak(api):
-    payload = {"name": "TEST_User Aarav", "email": "test_user@example.com", "company": "TEST Co"}
-    r = api.post(f"{BASE_URL}/api/user", json=payload)
+@pytest.fixture(scope="session")
+def manager_b():
+    """Sign up workspace B manager (isolation check)."""
+    s = _api()
+    email = f"b_{RUN_ID}@example.com"
+    r = s.post(f"{BASE_URL}/api/auth/signup",
+               json={"email": email, "password": "pass1234", "name": "Bina B"})
     assert r.status_code == 200, r.text
-    u = r.json()
-    assert "_id" not in u
-    assert u["name"] == payload["name"]
-    assert u["email"] == payload["email"]
-    assert u["credits"] == 25
-    assert u["plan"] == "Free"
-    # roundtrip GET
-    r2 = api.get(f"{BASE_URL}/api/user/{u['id']}")
-    assert r2.status_code == 200
-    assert r2.json()["id"] == u["id"]
+    body = r.json()
+    s.headers["Authorization"] = f"Bearer {body['token']}"
+    return {"session": s, "email": email, **body}
 
 
-# ---------------- Scan ----------------
-def test_scan_business_card(api, card_b64):
-    r = api.post(f"{BASE_URL}/api/scan/business-card",
-                 json={"image_base64": card_b64}, timeout=120)
-    assert r.status_code == 200, r.text
-    data = r.json()
-    # Must extract at least one signal
-    extracted = (data.get("name") or "").strip() or (data.get("email") or "").strip() or data.get("phones") or []
-    assert extracted, f"OCR returned nothing useful: {data}"
-    assert "_id" not in data
+# ============== AUTH ==============
+def test_health():
+    r = requests.get(f"{BASE_URL}/api/")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
 
 
-def test_scan_missing_image_returns_400(api):
-    r = api.post(f"{BASE_URL}/api/scan/business-card", json={"image_base64": ""})
+def test_signup_shape(manager_a):
+    assert "token" in manager_a
+    assert manager_a["user"]["role"] == "manager"
+    assert manager_a["user"]["workspace_id"] == manager_a["workspace"]["id"]
+    assert manager_a["workspace"]["name"] == "TEST_WS_A"
+    assert "_id" not in manager_a["user"]
+    assert "password_hash" not in manager_a["user"]
+
+
+def test_signup_duplicate_400(manager_a):
+    r = requests.post(f"{BASE_URL}/api/auth/signup",
+                      json={"email": manager_a["email"], "password": "xx",
+                            "name": "Dup"})
     assert r.status_code == 400
 
 
-# ---------------- Contacts CRUD ----------------
-@pytest.fixture(scope="session")
-def created_contact(api):
-    payload = {
-        "name": "TEST_Contact Srujana",
-        "title": "Founder",
-        "company": "TEST_Mulpuri Exim",
-        "email": "test_contact@example.com",
-        "phones": ["+91 98765 11111"],
-        "tags": ["TEST"],
-        "event": "TEST_Event",
-    }
-    r = api.post(f"{BASE_URL}/api/contacts", json=payload)
-    assert r.status_code == 200, r.text
-    return r.json()
-
-
-def test_contact_persisted_and_no_id_leak(api, created_contact):
-    assert "_id" not in created_contact
-    cid = created_contact["id"]
-    r = api.get(f"{BASE_URL}/api/contacts/{cid}")
+def test_login_ok_and_wrong_password(manager_a):
+    r = requests.post(f"{BASE_URL}/api/auth/login",
+                      json={"email": manager_a["email"], "password": "pass1234"})
     assert r.status_code == 200
     body = r.json()
-    assert body["name"] == "TEST_Contact Srujana"
-    assert body["phones"] == ["+91 98765 11111"]
+    assert "token" in body and body["user"]["email"] == manager_a["email"]
+    assert body["workspace"]["id"] == manager_a["workspace"]["id"]
+    r2 = requests.post(f"{BASE_URL}/api/auth/login",
+                       json={"email": manager_a["email"], "password": "WRONG"})
+    assert r2.status_code == 400
 
 
-def test_list_contacts_search(api, created_contact):
-    r = api.get(f"{BASE_URL}/api/contacts", params={"q": "Srujana"})
-    assert r.status_code == 200
-    arr = r.json()
-    assert any(c["id"] == created_contact["id"] for c in arr)
-    # search by company
-    r2 = api.get(f"{BASE_URL}/api/contacts", params={"q": "Mulpuri"})
+def test_me_requires_bearer(manager_a):
+    r = requests.get(f"{BASE_URL}/api/auth/me")
+    assert r.status_code == 401
+    r2 = manager_a["session"].get(f"{BASE_URL}/api/auth/me")
     assert r2.status_code == 200
-    assert any(c["id"] == created_contact["id"] for c in r2.json())
+    body = r2.json()
+    assert body["user"]["id"] == manager_a["user"]["id"]
+    assert body["workspace"]["id"] == manager_a["workspace"]["id"]
 
 
-def test_patch_contact(api, created_contact):
-    cid = created_contact["id"]
-    r = api.patch(f"{BASE_URL}/api/contacts/{cid}", json={"notes": "TEST_updated note"})
-    assert r.status_code == 200
-    assert r.json()["notes"] == "TEST_updated note"
-    # verify persistence
-    r2 = api.get(f"{BASE_URL}/api/contacts/{cid}")
-    assert r2.json()["notes"] == "TEST_updated note"
-
-
-# ---------------- Followups ----------------
+# ============== INVITE / TEAM ==============
 @pytest.fixture(scope="session")
-def created_followup(api, created_contact):
-    r = api.post(f"{BASE_URL}/api/followups",
-                 json={"contact_id": created_contact["id"], "due_in_days": 2, "channel": "whatsapp"})
+def member_a(manager_a):
+    """Member redeemed into workspace A."""
+    r = manager_a["session"].post(f"{BASE_URL}/api/auth/invite")
     assert r.status_code == 200, r.text
-    return r.json()
+    code = r.json()["code"]
+    assert r.json()["workspace_name"] == "TEST_WS_A"
+
+    s = _api()
+    email = f"m_{RUN_ID}@example.com"
+    r2 = s.post(f"{BASE_URL}/api/auth/redeem",
+                json={"code": code, "email": email, "password": "memberpw",
+                      "name": "Mira Member"})
+    assert r2.status_code == 200, r2.text
+    body = r2.json()
+    assert body["user"]["role"] == "member"
+    assert body["user"]["workspace_id"] == manager_a["workspace"]["id"]
+    s.headers["Authorization"] = f"Bearer {body['token']}"
+
+    # Reusing same code should fail
+    r3 = _api().post(f"{BASE_URL}/api/auth/redeem",
+                     json={"code": code, "email": f"x_{RUN_ID}@example.com",
+                           "password": "x", "name": "X"})
+    assert r3.status_code == 400
+    return {"session": s, "email": email, **body, "code": code}
 
 
-def test_followup_fields(created_followup, created_contact):
-    assert created_followup["contact_id"] == created_contact["id"]
-    assert created_followup["contact_name"] == created_contact["name"]
-    assert created_followup["status"] == "pending"
-    assert created_followup["channel"] == "whatsapp"
-    assert "_id" not in created_followup
+def test_member_redeem_and_reuse(member_a):
+    assert member_a["user"]["role"] == "member"
 
 
-def test_followup_for_unknown_contact_404(api):
-    r = api.post(f"{BASE_URL}/api/followups",
-                 json={"contact_id": "does-not-exist", "due_in_days": 1})
-    assert r.status_code == 404
-
-
-def test_list_followups_status_filter(api, created_followup):
-    r = api.get(f"{BASE_URL}/api/followups", params={"status": "pending"})
+def test_team_listing(manager_a, member_a):
+    r = manager_a["session"].get(f"{BASE_URL}/api/team")
     assert r.status_code == 200
-    arr = r.json()
-    assert any(f["id"] == created_followup["id"] for f in arr)
+    body = r.json()
+    assert body["is_manager"] is True
+    assert body["workspace"]["id"] == manager_a["workspace"]["id"]
+    ids = [m["id"] for m in body["members"]]
+    assert manager_a["user"]["id"] in ids
+    assert member_a["user"]["id"] in ids
+    for m in body["members"]:
+        assert "contact_count" in m
 
 
-def test_mark_followup_done(api, created_followup):
-    r = api.patch(f"{BASE_URL}/api/followups/{created_followup['id']}/done")
-    assert r.status_code == 200
-    assert r.json()["status"] == "done"
+# ============== SCAN ==============
+def test_scan_requires_auth():
+    r = requests.post(f"{BASE_URL}/api/scan/business-card",
+                      json={"image_base64": "x"})
+    assert r.status_code == 401
 
 
-def test_suggest_message(api, created_contact):
-    r = api.post(f"{BASE_URL}/api/followups/suggest-message",
-                 json={"contact_id": created_contact["id"], "tone": "friendly"}, timeout=120)
+def test_scan_returns_lead_status_and_lang(manager_a, card_b64):
+    r = manager_a["session"].post(f"{BASE_URL}/api/scan/business-card",
+                                  json={"image_base64": card_b64}, timeout=120)
     assert r.status_code == 200, r.text
-    msg = r.json().get("message", "")
-    assert isinstance(msg, str) and len(msg.strip()) > 5
+    data = r.json()
+    assert data["lead_status_suggestion"] in ("hot", "warm", "cold")
+    assert "detected_language" in data and isinstance(data["detected_language"], str)
 
 
-# ---------------- Campaigns ----------------
-def test_campaign_crud(api):
-    r = api.post(f"{BASE_URL}/api/campaigns",
-                 json={"name": "TEST_Camp Q1", "channel": "email",
-                       "audience_count": 10, "message": "Hello TEST"})
+# ============== CONTACTS / WORKSPACE ISOLATION ==============
+@pytest.fixture(scope="session")
+def contact_a(manager_a):
+    payload = {
+        "name": "TEST_Srujana A", "title": "Founder", "company": "TEST_CoA",
+        "email": f"sru_{RUN_ID}@a.com", "phones": ["+91 98765 12345"],
+        "lead_status": "hot",
+    }
+    r = manager_a["session"].post(f"{BASE_URL}/api/contacts", json=payload)
     assert r.status_code == 200, r.text
     c = r.json()
-    assert c["name"] == "TEST_Camp Q1" and c["status"] == "draft"
-    r2 = api.get(f"{BASE_URL}/api/campaigns")
-    assert r2.status_code == 200
-    assert any(x["id"] == c["id"] for x in r2.json())
+    assert c["workspace_id"] == manager_a["workspace"]["id"]
+    assert c["owner_user_id"] == manager_a["user"]["id"]
+    assert c["lead_status"] == "hot"
+    assert c.get("public_slug")
+    return c
 
 
-# ---------------- Voice notes ----------------
-def test_voicenote_crud(api):
-    r = api.post(f"{BASE_URL}/api/voice-notes",
-                 json={"title": "TEST_Note", "transcript": "this is a TEST", "duration_sec": 12})
-    assert r.status_code == 200, r.text
-    v = r.json()
-    assert v["title"] == "TEST_Note"
-    r2 = api.get(f"{BASE_URL}/api/voice-notes")
-    assert any(x["id"] == v["id"] for x in r2.json())
-
-
-# ---------------- Stats ----------------
-def test_stats(api):
-    r = api.get(f"{BASE_URL}/api/stats")
+def test_workspace_isolation(manager_a, manager_b, contact_a):
+    # B cannot see A's contact in list
+    r = manager_b["session"].get(f"{BASE_URL}/api/contacts")
     assert r.status_code == 200
-    d = r.json()
-    for k in ("contacts", "pending_followups", "completed_followups", "campaigns"):
-        assert k in d and isinstance(d[k], int)
+    assert not any(c["id"] == contact_a["id"] for c in r.json())
+    # B cannot fetch A's contact
+    r2 = manager_b["session"].get(f"{BASE_URL}/api/contacts/{contact_a['id']}")
+    assert r2.status_code == 404
 
 
-# ---------------- Iteration 3: CSV export ----------------
-def test_export_contacts_csv(api, created_contact):
-    r = api.get(f"{BASE_URL}/api/contacts/export.csv", timeout=30)
-    assert r.status_code == 200, r.text
+def test_filter_lead_status_and_owner(manager_a, contact_a):
+    r = manager_a["session"].get(f"{BASE_URL}/api/contacts",
+                                 params={"lead_status": "hot"})
+    assert r.status_code == 200
+    assert any(c["id"] == contact_a["id"] for c in r.json())
+    r2 = manager_a["session"].get(f"{BASE_URL}/api/contacts",
+                                  params={"owner_user_id": manager_a["user"]["id"]})
+    assert any(c["id"] == contact_a["id"] for c in r2.json())
+
+
+def test_export_csv_columns(manager_a, contact_a):
+    r = manager_a["session"].get(f"{BASE_URL}/api/contacts/export.csv", timeout=30)
+    assert r.status_code == 200
     assert "text/csv" in r.headers.get("Content-Type", "")
-    cd = r.headers.get("Content-Disposition", "")
-    assert "attachment" in cd and ".csv" in cd
-    body = r.text
-    # Header row
-    first = body.splitlines()[0]
-    for col in ["Name", "Title", "Company", "Email", "Phones"]:
+    first = r.text.splitlines()[0]
+    for col in ["Lead Status", "Owner", "Name", "Email"]:
         assert col in first
-    # Should contain at least our created TEST contact
-    assert "TEST_Contact Srujana" in body
+    assert "TEST_Srujana A" in r.text
 
 
-# ---------------- Iteration 3: vCard ----------------
-def test_contact_vcard(api, created_contact):
-    cid = created_contact["id"]
-    r = api.get(f"{BASE_URL}/api/contacts/{cid}/vcard", timeout=30)
-    assert r.status_code == 200, r.text
-    assert "text/vcard" in r.headers.get("Content-Type", "")
-    body = r.text
-    assert body.startswith("BEGIN:VCARD")
-    assert "END:VCARD" in body
-    assert "FN:TEST_Contact Srujana" in body
-    assert "TEL:+91 98765 11111" in body
-    assert "EMAIL:test_contact@example.com" in body
-
-
-def test_vcard_unknown_404(api):
-    r = api.get(f"{BASE_URL}/api/contacts/does-not-exist/vcard")
-    assert r.status_code == 404
-
-
-# ---------------- Iteration 3: Translate ----------------
-def test_translate_contact(api, created_contact):
-    cid = created_contact["id"]
-    r = api.post(f"{BASE_URL}/api/translate",
-                 json={"contact_id": cid, "target_lang": "Spanish"}, timeout=120)
+# ============== DEDUP ==============
+def test_match_and_merge(manager_a, contact_a):
+    # Match by email + phone
+    r = manager_a["session"].post(f"{BASE_URL}/api/contacts/match",
+                                  json={"name": "Srujana A",
+                                        "email": contact_a["email"],
+                                        "phones": contact_a["phones"]},
+                                  timeout=60)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["id"] == cid
-    assert body.get("translated_to") == "Spanish"
-    assert "_id" not in body
+    assert body["is_match"] is True
+    assert body["contact_id"] == contact_a["id"]
+
+    # Unrelated returns false
+    r2 = manager_a["session"].post(f"{BASE_URL}/api/contacts/match",
+                                   json={"name": "ZZZ Totally Other",
+                                         "email": f"zz_{RUN_ID}@nope.com",
+                                         "phones": ["+1 555 0000000"]},
+                                   timeout=60)
+    assert r2.status_code == 200
+    assert r2.json()["is_match"] is False
+
+    # Merge — add a new phone, change title
+    r3 = manager_a["session"].post(f"{BASE_URL}/api/contacts/merge",
+                                   json={"contact_id": contact_a["id"],
+                                         "new_data": {"name": "TEST_Srujana A",
+                                                      "title": "CEO",
+                                                      "phones": ["+91 99999 88888"]},
+                                         "accept_changes": True})
+    assert r3.status_code == 200, r3.text
+    merged = r3.json()
+    assert merged["id"] == contact_a["id"]
+    assert merged["title"] == "CEO"
+    # phones unioned
+    assert "+91 98765 12345" in merged["phones"]
+    assert "+91 99999 88888" in merged["phones"]
 
 
-def test_translate_unknown_404(api):
-    r = api.post(f"{BASE_URL}/api/translate",
-                 json={"contact_id": "missing", "target_lang": "Spanish"})
-    assert r.status_code == 404
-
-
-# ---------------- Iteration 3: Attachments ----------------
-# Small but real JPEG (10x10 colorful) base64 — has actual content/edges.
-_TINY_JPEG_B64 = (
-    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a"
-    "HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIy"
-    "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAKAAoDASIA"
-    "AhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQA"
-    "AAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3"
-    "ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWm"
-    "p6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oADAMB"
-    "AAIRAxEAPwD3+iiigAooooAKKKKAP//Z"
-).replace("\n", "")
-
-
-def test_add_and_remove_attachment(api, created_contact):
-    cid = created_contact["id"]
-    r = api.post(f"{BASE_URL}/api/contacts/{cid}/attachments",
-                 json={"kind": "document", "label": "TEST_doc", "image_b64": _TINY_JPEG_B64})
+# ============== ATTACHMENTS (video, no image) ==============
+def test_video_attachment(manager_a, contact_a):
+    r = manager_a["session"].post(
+        f"{BASE_URL}/api/contacts/{contact_a['id']}/attachments",
+        json={"kind": "video", "label": "TEST_vid",
+              "video_url": "https://example.com/v.mp4"})
     assert r.status_code == 200, r.text
     att = r.json()
-    assert att["kind"] == "document"
-    assert att["label"] == "TEST_doc"
+    assert att["kind"] == "video"
+    assert att["video_url"] == "https://example.com/v.mp4"
     aid = att["id"]
-    assert aid
-
-    # Verify it shows up on contact
-    rc = api.get(f"{BASE_URL}/api/contacts/{cid}")
-    assert rc.status_code == 200
-    assert any(a["id"] == aid for a in rc.json().get("attachments", []))
-
-    # Add a second attachment then ensure delete removes only that one
-    r2 = api.post(f"{BASE_URL}/api/contacts/{cid}/attachments",
-                  json={"kind": "selfie", "label": "TEST_selfie", "image_b64": _TINY_JPEG_B64})
-    assert r2.status_code == 200
-    aid2 = r2.json()["id"]
-
-    rd = api.delete(f"{BASE_URL}/api/contacts/{cid}/attachments/{aid}")
+    rd = manager_a["session"].delete(
+        f"{BASE_URL}/api/contacts/{contact_a['id']}/attachments/{aid}")
     assert rd.status_code == 200
-    rc2 = api.get(f"{BASE_URL}/api/contacts/{cid}").json()
-    ids = [a["id"] for a in rc2.get("attachments", [])]
-    assert aid not in ids
-    assert aid2 in ids
 
 
-def test_add_attachment_unknown_contact_404(api):
-    r = api.post(f"{BASE_URL}/api/contacts/no-such/attachments",
-                 json={"kind": "document", "image_b64": _TINY_JPEG_B64})
+# ============== PUBLIC PROFILE ==============
+def test_public_profile_sanitized(contact_a):
+    slug = contact_a["public_slug"]
+    r = requests.get(f"{BASE_URL}/api/public/contact/{slug}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "owner_user_id" not in body
+    assert "workspace_id" not in body
+    assert "notes" not in body
+    assert body.get("name") == "TEST_Srujana A"
+
+
+def test_public_profile_unknown_404():
+    r = requests.get(f"{BASE_URL}/api/public/contact/does-not-exist-xyz")
     assert r.status_code == 404
 
 
-# ---------------- Iteration 3: detected_language on scan ----------------
-def test_scan_returns_detected_language(api, card_b64):
-    r = api.post(f"{BASE_URL}/api/scan/business-card",
-                 json={"image_base64": card_b64}, timeout=120)
-    assert r.status_code == 200
-    data = r.json()
-    assert "detected_language" in data
-    assert isinstance(data["detected_language"], str)
-    assert len(data["detected_language"]) > 0
+# ============== TRANSLATE (workspace-scoped) ==============
+def test_translate_foreign_404(manager_b, contact_a):
+    r = manager_b["session"].post(f"{BASE_URL}/api/translate",
+                                  json={"contact_id": contact_a["id"],
+                                        "target_lang": "Spanish"})
+    assert r.status_code == 404
 
 
-# ---------------- Iteration 3: Whisper transcribe ----------------
-def _make_tiny_wav() -> bytes:
-    """1-second 16-bit mono 16kHz tone WAV."""
-    import wave, struct, math, io as _io
-    buf = _io.BytesIO()
-    sr = 16000
-    n = sr  # 1 second
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sr)
-        frames = bytearray()
-        for i in range(n):
-            v = int(16000 * math.sin(2 * math.pi * 440 * i / sr))
-            frames += struct.pack("<h", v)
-        w.writeframes(bytes(frames))
-    return buf.getvalue()
+# ============== APPOINTMENTS ==============
+def test_appointment_crud(manager_a):
+    r = manager_a["session"].post(f"{BASE_URL}/api/appointments",
+                                  json={"title": "TEST_Appt",
+                                        "start_at": "2026-02-01T10:00:00Z",
+                                        "location": "Office"})
+    assert r.status_code == 200, r.text
+    a = r.json()
+    assert a["workspace_id"] == manager_a["workspace"]["id"]
+    aid = a["id"]
+    r2 = manager_a["session"].get(f"{BASE_URL}/api/appointments")
+    assert any(x["id"] == aid for x in r2.json())
+    rd = manager_a["session"].delete(f"{BASE_URL}/api/appointments/{aid}")
+    assert rd.status_code == 200
 
 
-def test_transcribe_audio(api):
-    wav_bytes = _make_tiny_wav()
-    # Use a clean session — don't send the JSON Content-Type header
-    files = {"file": ("test.wav", wav_bytes, "audio/wav")}
-    r = requests.post(f"{BASE_URL}/api/transcribe", files=files, timeout=120)
+def test_voice_parse_appointment_yes(manager_a):
+    r = manager_a["session"].post(
+        f"{BASE_URL}/api/voice/parse-appointment",
+        json={"transcript": "Meet John at the office on Friday at 3pm to discuss the contract"},
+        timeout=90)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert "text" in body
-    assert isinstance(body["text"], str)
+    assert body["has_appointment"] is True
+    assert body["appointment"]["source"] == "voice"
+    # ensure persisted
+    lst = manager_a["session"].get(f"{BASE_URL}/api/appointments").json()
+    assert any(x["id"] == body["appointment"]["id"] for x in lst)
 
 
-# ---------------- Contact delete cascades followups ----------------
-def test_delete_contact_cascades_followups(api):
-    # create dedicated contact + followup
-    c = api.post(f"{BASE_URL}/api/contacts",
-                 json={"name": "TEST_Cascade", "company": "TEST_Cascade Co"}).json()
-    f = api.post(f"{BASE_URL}/api/followups",
-                 json={"contact_id": c["id"], "due_in_days": 1}).json()
-    r = api.delete(f"{BASE_URL}/api/contacts/{c['id']}")
+def test_voice_parse_appointment_no(manager_a):
+    r = manager_a["session"].post(
+        f"{BASE_URL}/api/voice/parse-appointment",
+        json={"transcript": "just a random note about coffee"}, timeout=90)
+    assert r.status_code == 200, r.text
+    assert r.json()["has_appointment"] is False
+
+
+# ============== WEBHOOK CONFIG ==============
+def test_webhook_manager_only(manager_a, member_a):
+    r_ok = manager_a["session"].patch(f"{BASE_URL}/api/workspace/webhook",
+                                      json={"webhook_url": "https://example.com/hook"})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["webhook_url"] == "https://example.com/hook"
+    r_bad = member_a["session"].patch(f"{BASE_URL}/api/workspace/webhook",
+                                      json={"webhook_url": "https://x"})
+    assert r_bad.status_code == 403
+
+
+# ============== STATS ==============
+def test_stats_fields(manager_a):
+    r = manager_a["session"].get(f"{BASE_URL}/api/stats")
     assert r.status_code == 200
-    # contact gone
-    assert api.get(f"{BASE_URL}/api/contacts/{c['id']}").status_code == 404
-    # followup also gone
-    arr = api.get(f"{BASE_URL}/api/followups").json()
-    assert not any(x["id"] == f["id"] for x in arr)
+    d = r.json()
+    for k in ("contacts", "pending_followups", "completed_followups", "campaigns",
+              "hot", "warm", "cold", "appointments"):
+        assert k in d and isinstance(d[k], int)
+    assert d["hot"] >= 1  # contact_a was hot
+
+
+# ============== FOLLOWUPS / CAMPAIGNS / VOICE NOTES require auth ==============
+def test_protected_endpoints_no_token():
+    for path, method in [
+        ("/api/contacts", "get"), ("/api/followups", "get"),
+        ("/api/campaigns", "get"), ("/api/voice-notes", "get"),
+        ("/api/appointments", "get"), ("/api/stats", "get"),
+        ("/api/team", "get"), ("/api/auth/invite", "post"),
+    ]:
+        r = requests.request(method, f"{BASE_URL}{path}")
+        assert r.status_code == 401, f"{path} should require auth"

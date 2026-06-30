@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import {
   View, Text, ScrollView, Pressable, StyleSheet, ActivityIndicator, Alert, Linking,
-  Image as RNImage, Modal,
+  Image as RNImage, Modal, Platform,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -148,6 +148,18 @@ export default function ContactDetail() {
           <Text style={styles.name}>{c.name}</Text>
           {!!c.title && <Text style={styles.title}>{c.title}{c.company ? ` · ${c.company}` : ''}</Text>}
           <View style={styles.metaRow}>
+            {!!c.lead_status && (
+              <View style={[styles.metaPill, { backgroundColor: c.lead_status === 'hot' ? '#FECACA' : c.lead_status === 'cold' ? '#DBEAFE' : '#FEF3C7' }]} testID={`lead-pill-${c.lead_status}`}>
+                <View style={[styles.metaDot, { backgroundColor: c.lead_status === 'hot' ? colors.error : c.lead_status === 'cold' ? colors.info : colors.warning }]} />
+                <Text style={[styles.metaPillTxt, { color: c.lead_status === 'hot' ? colors.error : c.lead_status === 'cold' ? colors.info : colors.warning }]}>{c.lead_status?.toUpperCase()}</Text>
+              </View>
+            )}
+            {!!c.owner_name && (
+              <View style={[styles.metaPill, { backgroundColor: colors.surfaceSecondary }]} testID="owner-pill">
+                <Ionicons name="person-circle-outline" size={12} color={colors.onSurfaceSecondary} />
+                <Text style={[styles.metaPillTxt, { color: colors.onSurfaceSecondary }]}>Owned by {c.owner_name}</Text>
+              </View>
+            )}
             {!!c.event && (
               <View style={styles.metaPill}><Ionicons name="location" size={12} color={colors.brandPrimary} /><Text style={styles.metaPillTxt}>Met at {c.event}</Text></View>
             )}
@@ -178,6 +190,29 @@ export default function ContactDetail() {
           <ToolBtn icon="language-outline" label={translating ? 'Translating…' : 'Translate'} testID="tool-translate" onPress={() => setTranslateOpen(true)} disabled={translating} />
           <ToolBtn icon="attach-outline" label="Add doc" testID="tool-add-doc" onPress={() => addAttachment('document')} />
           <ToolBtn icon="camera-reverse-outline" label="Selfie" testID="tool-add-selfie" onPress={() => addAttachment('selfie')} />
+          <ToolBtn icon="videocam-outline" label="Add video" testID="tool-add-video" onPress={async () => {
+            // Quick prompt: ask user for URL (web/mobile)
+            const url = await new Promise<string | null>((resolve) => {
+              if (Platform.OS === 'web') {
+                resolve(window.prompt('Paste a video URL (YouTube, Vimeo, MP4 link)'));
+              } else {
+                Alert.prompt?.('Add video', 'Paste a video URL (YouTube / MP4)', (val: string) => resolve(val));
+                if (!(Alert as any).prompt) resolve(null);
+              }
+            });
+            if (!url) return;
+            await api.addAttachment(String(id), { kind: 'video', label: 'Video', video_url: url });
+            load();
+          }} />
+          <ToolBtn icon="share-social-outline" label="Share profile" testID="tool-share-profile" onPress={async () => {
+            if (!c.public_slug) { Alert.alert('Profile', 'This contact has no public profile yet.'); return; }
+            const url = api.publicProfileUrl(c.public_slug);
+            try {
+              const Sharing = await import('expo-sharing');
+              if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(url);
+              else Alert.alert('Public link', url);
+            } catch { Alert.alert('Public link', url); }
+          }} />
         </View>
 
         <Section title="Contact info">
@@ -336,6 +371,7 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, justifyContent: 'center', marginTop: spacing.sm },
   metaPill: { flexDirection: 'row', gap: 4, alignItems: 'center', backgroundColor: colors.brandTertiary, paddingHorizontal: spacing.md, paddingVertical: 4, borderRadius: radius.pill },
   metaPillTxt: { color: colors.brandPrimary, fontSize: 12, fontWeight: '600' },
+  metaDot: { width: 6, height: 6, borderRadius: 3 },
   quickActions: { flexDirection: 'row', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xl, marginTop: spacing.lg },
   qa: { alignItems: 'center', gap: 4 },
   qaIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.brandTertiary, alignItems: 'center', justifyContent: 'center' },

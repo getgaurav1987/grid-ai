@@ -54,12 +54,18 @@ export default function Scan() {
     try {
       const result = await api.scanCard(b64);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      // Dedup check (best-effort, don't block)
+      let match: any = null;
+      try {
+        match = await api.match({ name: result.name, email: result.email, phones: result.phones, company: result.company });
+      } catch {}
       router.push({
         pathname: '/scan-result',
         params: {
           ...result,
           phones: JSON.stringify(result.phones),
           image_b64: b64,
+          match_payload: match ? JSON.stringify(match) : '',
         } as any,
       });
     } catch (e: any) {
