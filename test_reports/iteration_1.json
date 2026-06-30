@@ -1,0 +1,75 @@
+{
+  "summary": "Backend: 15/16 pytest tests pass (93.75%). Frontend smoke: onboarding hero → form → /api/user → home → all 5 tabs render. CRITICAL: /api/scan/business-card returns 502 because the Emergent LLM proxy rejects multimodal (image) calls to model 'gemini-3-flash-preview' with 'Budget has been exceeded! Current cost: 0.0, Max budget: 0.0' (LiteLLM BadRequestError). Text-only calls to the same model via the same key succeed (suggest-message works). CRITICAL: WhatsApp demo screen (testID whatsapp-demo-screen) crashes at runtime with 'Cannot read properties of undefined (reading from)' at whatsapp-demo.tsx:66 because setMsgs functional updater closes over `i` which is incremented synchronously after setMsgs; React applies the updater later and reads SCRIPT[i+1] (undefined), so an undefined entry is pushed into msgs and later .map crashes. Minor deprecation warnings: shadow* styles and props.pointerEvents.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/scan/business-card",
+        "issue": "Returns 502 (HTTPException raised from emergentintegrations). Root cause from backend logs: litellm.BadRequestError: OpenAIException - Budget has been exceeded! Current cost: 0.0, Max budget: 0.0 when sending multimodal (image+text) to model gemini-3-flash-preview. Same key + same model works for text-only /api/followups/suggest-message. Likely the model identifier 'gemini-3-flash-preview' has no vision budget in the LLM key, OR the model name is wrong for image input. Try a known-good Gemini vision model identifier (e.g. 'gemini-2.5-flash' / 'gemini-2.0-flash' or whichever Emergent LLM advertises for OCR).",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "WhatsAppDemo",
+        "issue": "Screen crashes with TypeError: Cannot read properties of undefined (reading 'from'). File: /app/frontend/app/whatsapp-demo.tsx:66. Root cause: inside the useEffect tick, `setMsgs((m) => [...m, SCRIPT[i]])` references `i` by closure, but the next line `i++` runs synchronously before React applies the functional updater (React 18 batching / StrictMode double-invoke). When the updater finally runs, SCRIPT[i] reads the post-increment index, eventually appending `undefined`. Subsequent `msgs.map((m) => m.from === 'me')` throws. Fix: capture the message in a local before setMsgs, e.g. `const next = SCRIPT[i]; i++; setMsgs((prev) => [...prev, next]);` AND add a cleanup that clears the pending setTimeouts in the useEffect return to avoid duplicate ticks in StrictMode.",
+        "testID": "whatsapp-demo-screen",
+        "priority": "CRITICAL"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Scan business card (frontend → /api/scan/business-card)",
+        "issue": "Scan tab UI loads, but any real scan will surface a 502 from the backend (see backend critical). Mock/demo screen also unusable due to WhatsApp demo crash.",
+        "affected_testIDs": ["whatsapp-demo-screen"]
+      }
+    ],
+    "design_issues": [
+      {
+        "screen": "global",
+        "issues": [
+          "Deprecation warning in console: 'shadow*' style props are deprecated; migrate to boxShadow (RN Web 0.19+).",
+          "Deprecation warning: props.pointerEvents is deprecated; move to style.pointerEvents (likely originating from expo-linear-gradient or LinearGradient absolute fill)."
+        ]
+      }
+    ],
+    "react_native_issues": [
+      {
+        "component": "WhatsAppDemo useEffect timers",
+        "issue": "useEffect schedules recursive setTimeouts but returns no cleanup. In React 18 StrictMode/dev this double-mounts and leaves orphan timers, compounding the undefined-push bug. Reference: /app/frontend/app/whatsapp-demo.tsx:33-44"
+      },
+      {
+        "component": "global style deprecations",
+        "issue": "'shadow*' style props deprecated → use boxShadow; props.pointerEvents deprecated → use style.pointerEvents. Reference: console warnings while navigating onboarding & home."
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Fix backend scan: switch to a Gemini vision model that the Emergent LLM proxy allows budget for (text-only on the same model works, so vision is the differentiator). E.g., try 'gemini-2.5-flash' or current Emergent-recommended vision identifier, or contact Emergent for the correct gemini-3 vision model id.",
+    "Fix WhatsAppDemo crash: capture SCRIPT[i] in a local before calling setMsgs (avoid closure-over-mutating-counter), and return a cleanup function from useEffect that clears outstanding setTimeouts. Also guard the .map with `if (!m) return null;` as a defensive fallback.",
+    "Address RN Web deprecations: replace shadow* with boxShadow; move pointerEvents to style.",
+    "Optional: add a clearer error toast in /app/frontend/app/scan-result.tsx (or the scan flow) when /api/scan/business-card 5xx so the user sees a friendly message instead of a thrown HTTP error."
+  ],
+  "critical_code_review_comments": [
+    "server.py uses payload.dict() — fine for Pydantic v1; if upgrading to v2 switch to model_dump().",
+    "Scan endpoint maps any LLM exception to HTTPException(502, str(e)) which leaks internal LiteLLM messages to the client. Consider sanitized error + log full trace server-side (already logged).",
+    "whatsapp-demo.tsx contains the closure-over-mutable-counter anti-pattern; this is the root cause of the runtime crash.",
+    "Both gemini-3-flash-preview model identifier is used for OCR — verify with Emergent LLM that this model accepts ImageContent and has budget allocated."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (new)",
+    "/app/backend/tests/__init__.py (new)"
+  ],
+  "success_rate": {"backend": "93.75% (15/16)", "frontend": "80% (4/5 critical flows: onboarding, user create, home, tabs OK; whatsapp-demo FAIL)"},
+  "seed_data_creation": "Pytest fixtures created TEST_-prefixed contacts/followups/campaigns/voice notes & one cascade-delete test contact (deleted). One TEST user was also created via the frontend smoke test (saved into AsyncStorage). All test rows are prefixed TEST_ for easy cleanup.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Re-run /app/backend/tests/backend_test.py after main agent picks a working Gemini vision model — expect 16/16. For frontend, after the WhatsApp demo fix, re-test by navigating to /whatsapp-demo via the LIVE feature tile on home; the 4-message mock script should animate without console error and the MOCKED badge should be visible. Use a fresh browser session (clears AsyncStorage) to retest onboarding.",
+  "rca_of_issue": "1) Scan 502: LiteLLM proxy enforces a per-model/per-modality budget. The Emergent LLM key has 0 budget for image input on gemini-3-flash-preview, hence 'Budget exceeded' on first call. Backend correctly catches and returns 502, but the integration is unusable until the model id is changed or the key is provisioned for vision. 2) WhatsApp demo crash: classic React closure pitfall — setMsgs functional updater is called asynchronously, but `i++` mutates the closure variable synchronously after the call, so when React eventually invokes the updater it reads SCRIPT[i+1] (or undefined at end-of-array). Repro: open / → start onboarding → submit → home → tap WhatsApp Demo tile → red error overlay appears within ~1.2s."
+}
