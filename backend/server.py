@@ -13,7 +13,7 @@ import tempfile
 import logging
 import asyncio
 from pathlib import Path
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Tuple
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -91,23 +91,45 @@ async def get_current(authorization: Optional[str] = Header(None)) -> Tuple[dict
 
 
 # ============== MODELS ==============
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+def _norm_email(v: str) -> str:
+    v = (v or "").strip().lower()
+    if not _EMAIL_RE.match(v):
+        raise ValueError("Please enter a valid email address")
+    return v
+
+
 class SignupReq(BaseModel):
-    email: EmailStr
+    email: str
     password: str
     name: str
     workspace_name: Optional[str] = None
 
+    @field_validator('email')
+    @classmethod
+    def _v_email(cls, v: str) -> str: return _norm_email(v)
+
 
 class LoginReq(BaseModel):
-    email: EmailStr
+    email: str
     password: str
+
+    @field_validator('email')
+    @classmethod
+    def _v_email(cls, v: str) -> str: return _norm_email(v)
 
 
 class RedeemReq(BaseModel):
     code: str
-    email: EmailStr
+    email: str
     password: str
     name: str
+
+    @field_validator('email')
+    @classmethod
+    def _v_email(cls, v: str) -> str: return _norm_email(v)
 
 
 class UserOut(BaseModel):

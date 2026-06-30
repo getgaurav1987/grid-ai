@@ -50,8 +50,16 @@ export default function Onboarding() {
         await goAfter(r.token, r.user, r.workspace);
       }
     } catch (e: any) {
-      const msg = e?.message || 'Something went wrong';
-      setErr(msg.replace(/^HTTP \d+:\s*/, '').replace(/\{"detail":"|"\}/g, ''));
+      let msg = e?.message || 'Something went wrong';
+      // Backend may return either {detail: "..."} or {detail: [{msg: "..."}]}
+      const stripped = msg.replace(/^HTTP \d+:\s*/, '');
+      try {
+        const parsed = JSON.parse(stripped);
+        if (typeof parsed?.detail === 'string') msg = parsed.detail;
+        else if (Array.isArray(parsed?.detail)) msg = parsed.detail.map((d: any) => d.msg || '').filter(Boolean).join(' · ') || stripped;
+        else msg = stripped;
+      } catch { msg = stripped; }
+      setErr(msg);
     } finally { setBusy(false); }
   };
 
