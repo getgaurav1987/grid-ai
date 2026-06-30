@@ -1,0 +1,192 @@
+{
+  "app_name": "Grid AI",
+  "personality": "1 iOS-Native Clean",
+  "personality_one_liner": "A premium, sophisticated CRM for corporate sales reps and founders, using a trust-inducing forest green palette to replace generic AI themes, ensuring a highly readable and structured layout.",
+  "color": {
+    "surface": "#FFFFFF",
+    "onSurface": "#111413",
+    "surfaceSecondary": "#F4F5F4",
+    "onSurfaceSecondary": "#49504C",
+    "surfaceTertiary": "#EAECEA",
+    "onSurfaceTertiary": "#68706B",
+    "surfaceInverse": "#181C1A",
+    "onSurfaceInverse": "#FFFFFF",
+    "brand": "#1E4D3B",
+    "brandPrimary": "#1E4D3B",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#2E6B53",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#E3ECE7",
+    "onBrandTertiary": "#14382A",
+    "success": "#276E4B",
+    "onSuccess": "#FFFFFF",
+    "warning": "#A0711C",
+    "onWarning": "#FFFFFF",
+    "error": "#962D24",
+    "onError": "#FFFFFF",
+    "info": "#2E6B53",
+    "onInfo": "#FFFFFF",
+    "border": "#EAECEA",
+    "borderStrong": "#C8CDC9",
+    "divider": "#F4F5F4"
+  },
+  "typography": {
+    "displayFontFamily": "Geist",
+    "textFontFamily": "Geist",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous iOS-native spacing to let content breathe. Primary CTAs must be sticky at the bottom. Use predictable vertical rhythm.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": 1,
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": true,
+    "do's": [
+      "Bottom tab bar",
+      "Sticky header backgrounds over scrolling content",
+      "Primary CTA button containers anchored at the bottom"
+    ],
+    "dont's": [
+      "Every list row",
+      "Form inputs",
+      "Body content areas"
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Onboarding",
+      "purpose": "Introduce the premium value prop of AI-powered networking with a high-end hero image.",
+      "states": {
+        "loading": "Centered spinner",
+        "empty": "N/A",
+        "error": "Standard error toast"
+      },
+      "layout": "Full-bleed hero image at the top with a top-to-bottom gradient scrim (transparent to surfaceInverse). Large typography (Geist, weight 500 max) positioned over the dark bottom of the scrim. Primary CTA anchored sticky at the bottom in the safe area thumb zone."
+    },
+    {
+      "name": "Scan Business Card",
+      "purpose": "Capture business card using a full-screen camera view with dynamic auto-framing, followed by a split-screen post-scan verification.",
+      "states": {
+        "loading": "Simulated scanning animation with haptic pulse",
+        "empty": "Prompt to align card within the frame",
+        "error": "Retry scan button with helpful text"
+      },
+      "layout": "Full-screen camera overlay with a simulated alignment frame. Post-scan view: split-screen showing the original captured image at the top, and extracted structured JSON data fields in a scrollable form below. Sticky 'Save to CRM' CTA at the bottom."
+    },
+    {
+      "name": "Contacts List",
+      "purpose": "Browse, search, and manage extracted contacts and leads.",
+      "states": {
+        "loading": "Skeleton list items",
+        "empty": "Illustration of an empty Rolodex with 'Scan your first card' CTA",
+        "error": "Retry fetching contacts"
+      },
+      "layout": "Sticky search bar at the top with glassmorphic background. List items with 56pt minimum tappable height containing Avatar (real image or initials) + Name + Company + Chevron. Generous padding around the list."
+    },
+    {
+      "name": "Contact Detail",
+      "purpose": "View contact notes, follow-up history, and initiate actions.",
+      "states": {
+        "loading": "Skeleton view of contact profile",
+        "empty": "N/A",
+        "error": "Retry fetching contact details"
+      },
+      "layout": "Large Cover banner image at the top with a gradient scrim. Avatar overlaps the banner. Content is grouped into iOS-style sections (Notes, History, Info) on surfaceSecondary cards. Sticky CTA for 'Quick Follow-up' anchored at bottom."
+    },
+    {
+      "name": "Follow-ups Dashboard",
+      "purpose": "Track pending follow-ups with reminders and AI-suggested messages.",
+      "states": {
+        "loading": "Skeleton cards",
+        "empty": "All caught up! illustration",
+        "error": "Retry fetching tasks"
+      },
+      "layout": "Action-oriented dashboard. Top section shows pending count. Middle section displays actionable cards for each follow-up. Includes a 'WhatsApp-style Mocked Demo Chat' view showing how AI structures the message for WhatsApp. Elevated action sheets for completing tasks."
+    },
+    {
+      "name": "Campaigns",
+      "purpose": "Manage Email and WhatsApp blast campaigns.",
+      "states": {
+        "loading": "Skeleton list",
+        "empty": "No active campaigns message with Create CTA",
+        "error": "Retry fetching campaigns"
+      },
+      "layout": "List of active and past campaigns. Cards display progress indicators (e.g., 45/100 sent) using brandPrimary. A floating 'Create Campaign' action button (FAB) at the bottom right."
+    },
+    {
+      "name": "Calendar & Voice Notes",
+      "purpose": "Sync meetings and record quick voice memos for context.",
+      "states": {
+        "loading": "Loading calendar and audio tracks",
+        "empty": "No meetings today. Tap to record note.",
+        "error": "Failed to sync calendar"
+      },
+      "layout": "Horizontal calendar strip at the top. A central, prominent voice note recording widget. Scrollable list of transcribed notes in surfaceSecondary cards below the widget."
+    },
+    {
+      "name": "Profile & Settings",
+      "purpose": "Manage account settings, credits, and explore feature grid.",
+      "states": {
+        "loading": "Skeleton settings rows",
+        "empty": "N/A",
+        "error": "Retry fetching profile"
+      },
+      "layout": "Standard iOS settings-style grouped list for Account and Plan details. Includes a 2-column card grid showing 'Powerful Features' (e.g., AI Extraction, WhatsApp Integration) utilizing brandTertiary tinted icons."
+    }
+  ],
+  "images": {
+    "hero_office": {
+      "url": "https://images.pexels.com/photos/30032207/pexels-photo-30032207.jpeg",
+      "alt": "Modern glass office building at golden hour"
+    },
+    "mock_business_card": {
+      "url": "https://images.pexels.com/photos/5706015/pexels-photo-5706015.jpeg",
+      "alt": "Minimalist blank business cards on pastel background"
+    },
+    "networking_handshake": {
+      "url": "https://images.unsplash.com/photo-1521791136064-7986c2920216?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA3MDR8MHwxfHNlYXJjaHwyfHxwcm9mZXNzaW9uYWwlMjBuZXR3b3JraW5nJTIwaGFuZHNoYWtlfGVufDB8fHx8MTc4MjM4MjQ5MHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Professional networking handshake"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Apply the requested Forest Green (#1E4D3B) & Slate palette strictly, avoiding generic blue/navy tech colors to provide a premium, trust-building corporate feel.",
+    "Ensure the 'Scan Business Card' screen incorporates a simulated camera overlay (frame) leading to a split-screen layout for reviewing the OCR/AI extracted JSON fields.",
+    "The Follow-ups Dashboard MUST include a 'WhatsApp-style Mocked Demo Chat' (Highlight as MOCKED) to demonstrate the AI extracting structured contact info and suggesting a message.",
+    "Implement the non-negotiable gradient scrim pattern (transparent to 80% surfaceInverse) on all hero/cover images before placing any text over them.",
+    "Ensure all primary CTAs are sticky at the bottom with proper safe-area padding, particularly on scrolling forms or detail screens.",
+    "Keep typography weight strictly at 500 maximum, relying on size (e.g., xl or 2xl) to create hierarchy, maintaining an elegant iOS-native structure."
+  ]
+}
